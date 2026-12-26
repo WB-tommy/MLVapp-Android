@@ -48,8 +48,7 @@ struct VideoPreset {
 VideoPreset select_video_preset(const export_options_t &options);
 
 // Helper to calculate default DNxHD bitrate
-int64_t default_dnxhd_bitrate(int width, int height, AVRational fps,
-                              int dnxhd_profile);
+int64_t default_dnxhd_bitrate(int dnxhd_profile);
 
 // Helper to calculate default DNxHR bitrate
 int64_t default_dnxhr_bitrate(int width, int height,

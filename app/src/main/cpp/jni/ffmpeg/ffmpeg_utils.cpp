@@ -209,6 +209,12 @@ static int read_mediacodec_header(AVCodecContext *codec_ctx) {
     }
     av_bsf_free(&bsf);
     av_packet_free(&pkt);
+    if (ret < 0) {
+        char errbuf[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOGW(LOG_TAG, "Could not read the stream header of '%s' (%s), "
+                      "leaving it to FFmpeg", codec_ctx->codec->name, errbuf);
+    }
     return ret;
 }
 
@@ -234,8 +240,7 @@ int configure_video_codec_context(AVCodecContext *codec_ctx,
 
     if (codec_ctx->bit_rate == 0 && preset.codec_id == AV_CODEC_ID_DNXHD) {
         if (preset.dnxhd_profile >= 0) {
-            codec_ctx->bit_rate = default_dnxhd_bitrate(
-                    codec_ctx->width, codec_ctx->height, fps, preset.dnxhd_profile);
+            codec_ctx->bit_rate = default_dnxhd_bitrate(preset.dnxhd_profile);
         } else if (!preset.profile_opt.empty()) {
             codec_ctx->bit_rate = default_dnxhr_bitrate(
                     codec_ctx->width, codec_ctx->height, preset.profile_opt);
@@ -297,13 +302,9 @@ int configure_video_codec_context(AVCodecContext *codec_ctx,
     codec_ctx->color_range = color_tags.color_range;
 
     if (fmt_ctx->oformat->flags & AVFMT_GLOBALHEADER) {
-        if (candidate.name == "h264_mediacodec" ||
-            candidate.name == "hevc_mediacodec") {
-            int ret = read_mediacodec_header(codec_ctx);
-            if (ret < 0) {
-                return ret;
-            }
-        } else {
+        const bool needs_probe = candidate.name == "h264_mediacodec" ||
+                                 candidate.name == "hevc_mediacodec";
+        if (!needs_probe || read_mediacodec_header(codec_ctx) < 0) {
             codec_ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         }
     }

@@ -112,9 +112,29 @@ int free_fd_io(std::unique_ptr<FdIoContext> &io) {
   return ret;
 }
 
+// FFmpeg puts the codec config of Android's VP9 encoder in front of the first
+// frame, which makes the stream undecodable. The config is a list of id, length,
+// value entries. A frame always starts with the bits 10.
+static bool drop_vp9_codec_config(AVPacket *pkt) {
+  while (pkt->size > 2 && (pkt->data[0] >> 6) != 2) {
+    const int entry_size = 2 + pkt->data[1];
+    if (entry_size >= pkt->size)
+      return false;
+    pkt->data += entry_size;
+    pkt->size -= entry_size;
+  }
+  return pkt->size > 0 && (pkt->data[0] >> 6) == 2;
+}
+
 static int write_video_packet(AVFormatContext *fmt_ctx,
                               const AVCodecContext *codec_ctx,
                               const AVStream *video_stream, AVPacket *pkt) {
+  if (codec_ctx->codec_id == AV_CODEC_ID_VP9 && !drop_vp9_codec_config(pkt)) {
+    LOGE(LOG_TAG, "%s returned a packet that is not a VP9 frame",
+         codec_ctx->codec->name);
+    av_packet_unref(pkt);
+    return EXPORT_ERROR_FRAME_PROCESSING_FAILED;
+  }
   // time_base is one frame. Without a duration the last frame has no length and
   // players leave it out.
   if (pkt->duration == 0)

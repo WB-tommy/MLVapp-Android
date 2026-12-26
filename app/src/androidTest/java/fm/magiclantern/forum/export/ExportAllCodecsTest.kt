@@ -419,6 +419,24 @@ class ExportAllCodecsTest {
         assertTrue("Failed exports: ${failed.map { "${it.configName}: ${it.error}" }}", failed.isEmpty())
     }
 
+    @Test
+    fun exportDnxhdAtEveryFrameRate() {
+        val failed = FrameRatePreset.entries.flatMap { rate ->
+            generateDNxHDConfigs().map { config ->
+                config.copy(
+                    name = "${config.name}_${rate.name}",
+                    settings = config.settings.copy(
+                        frameRate = FrameRateOverride(enabled = true, value = rate.value)
+                    )
+                )
+            }
+        }.mapNotNull { config ->
+            runCatching { exportWithConfig(testFile, config) }
+                .fold({ if (it.success) null else config.name }, { "${config.name}: ${it.message}" })
+        }
+        assertTrue("Failed exports: $failed", failed.isEmpty())
+    }
+
     private fun exportWithConfig(testFile: File, config: ExportTestConfig): ExportResult {
         val outputName = "test_${config.name}"
         val tempAudioDir = if (config.settings.codec == ExportCodec.AUDIO_ONLY) {
