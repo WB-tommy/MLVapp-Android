@@ -15,6 +15,10 @@
     <string name="mlv_chunks_pending">%1$d chunk file(s) waiting for a matching .MLV base file.</string>
     <string name="mlv_chunks_import_feedback">%1$d chunk file(s) attached. %2$d waiting for a matching .MLV base file.</string>
 
+    <string name="export_interrupted_title">Export interrupted</string>
+    <string name="export_interrupted_body">The last export stopped before it finished and was not restarted. Files in the output folder may be incomplete; delete them before exporting again.</string>
+    <string name="export_dark_frame_warning">A selected clip uses an external dark frame. Exported files will not have it applied, so they will differ from the preview.</string>
+
     <!-- Onboarding -->
     <string name="onboarding_toolbar_title">Quick Start Guide</string>
     <string name="onboarding_toolbar_subtitle">Here\'s what each toolbar button does</string>
