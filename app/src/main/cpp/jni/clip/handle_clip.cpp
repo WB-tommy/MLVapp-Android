@@ -88,7 +88,7 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
                           jlong cacheSize, jint cores,
                           bool useParallelMcrawDecoder, bool isFull) {
     int mlvErr = MLV_ERR_NONE;
-    char mlvErrMsg[256] = {0};
+    char mlvErrMsg[MLV_ERROR_MESSAGE_SIZE] = {0};
 
     mlvObject_t *nativeClip = nullptr;
     std::vector<jint> fdList = copyFds(env, fds);

@@ -9,10 +9,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "video_mlv.h"
 #include "llrawproc/llrawproc.h"
+#include "mcraw/mcraw.h"
 
 int checked_close(int fd)
 {
@@ -26,6 +28,15 @@ int checked_fclose(FILE * file)
     int ret = fclose(file);
     assert(ret == 0);
     return ret;
+}
+
+/* As long as Android allows, so an unbounded error message would not fit. */
+static char * long_name(const char * extension)
+{
+    static char name[256];
+    memset(name, 'n', 255);
+    strcpy(name + 255 - strlen(extension), extension);
+    return name;
 }
 
 /* Every fixture file is unlinked right away, only its descriptor is used. */
@@ -99,7 +110,7 @@ static void test_info_block(uint32_t info_size, size_t expected_length)
     put_info_rawi_frame(out, info_size);
     fclose(out);
 
-    char error[256] = { 0 };
+    char error[MLV_ERROR_MESSAGE_SIZE] = { 0 };
     mlvObject_t * video = new_video();
     assert(openMlvClip(video, &fd, 1, "info.MLV", MLV_OPEN_FULL, error) == MLV_ERR_NONE);
     assert(strnlen(video->INFO_STRING, sizeof(video->INFO_STRING)) == expected_length);
@@ -110,7 +121,7 @@ static void test_info_block(uint32_t info_size, size_t expected_length)
     assert_closed(fd);
 }
 
-enum damage { EMPTY, SHORT_HEADER, NOT_MLV, BAD_BLOCK_SIZE, UNKNOWN_BLOCK, TRUNCATED_BLOCK, NO_FRAMES, NOT_READABLE, DAMAGE_COUNT };
+enum damage { EMPTY, SHORT_HEADER, NOT_MLV, BAD_BLOCK_SIZE, BAD_INFO_SIZE, UNKNOWN_BLOCK, TRUNCATED_BLOCK, NO_FRAMES, NOT_READABLE, DAMAGE_COUNT };
 
 static int damaged_clip(enum damage damage)
 {
@@ -124,20 +135,66 @@ static int damaged_clip(enum damage damage)
     else if (damage != EMPTY) put_file_header(out);
 
     if (damage == BAD_BLOCK_SIZE) fwrite("RAWI\1\0\0\0\0\0\0\0\0\0\0\0", 16, 1, out);
+    if (damage == BAD_INFO_SIZE) fwrite("INFO\17\0\0\0\0\0\0\0\0\0\0\0", 16, 1, out);
     if (damage == UNKNOWN_BLOCK) put_block(out, "JUNK", &block, sizeof(block), 100);
     if (damage == TRUNCATED_BLOCK) fwrite("RAWI\377\0\0\0\0\0\0\0\0\0\0\0", 16, 1, out);
     fclose(out);
     return fd;
 }
 
+static void put_item(FILE * out, enum mr_item_type type, const void * data, uint32_t size)
+{
+    mr_item_t item = { type, size };
+    assert(fwrite(&item, sizeof(item), 1, out) == 1);
+    assert(fwrite(data, size, 1, out) == 1);
+}
+
+/* The decoder context is freed by the open, run this under a leak checker. */
+static void test_mcraw_open(void)
+{
+    const time_t recorded = 1700000000;
+    const char * camera = "{\"deviceSpecificProfile\":{\"deviceModel\":\"Pixel\"},\"whiteLevel\":1023,\"blackLevel\":64}";
+    char frame[200];
+    snprintf(frame, sizeof(frame), "{\"width\":16,\"height\":8,\"compressionType\":7,\"recvdTimestampMs\":%lld}", (long long)recorded * 1000);
+
+    int fd;
+    FILE * out = new_clip(&fd);
+    mr_hdr_t header = { "MOTION ", MCRAW_CONTAINER_VERSION };
+    fwrite(&header, sizeof(header), 1, out);
+    put_item(out, METADATA, camera, strlen(camera));
+    mr_buffer_offset_t offsets[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        offsets[i] = (mr_buffer_offset_t){ ftell(out), i * 40000000LL };
+        put_item(out, BUFFER, "data", 4);
+        put_item(out, METADATA, frame, strlen(frame));
+    }
+    mr_buffer_index_t index = { MCRAW_INDEX_MAGIC_NUMBER, 2, ftell(out) + sizeof(mr_item_t) };
+    put_item(out, BUFFER_INDEX_DATA, offsets, sizeof(offsets));
+    put_item(out, BUFFER_INDEX, &index, sizeof(index));
+    fclose(out);
+
+    char error[MLV_ERROR_MESSAGE_SIZE] = { 0 };
+    mlvObject_t * video = new_video();
+    assert(openMcrawClip(video, fd, "clip.mcraw", MLV_OPEN_FULL, error) == MLV_ERR_NONE);
+    assert(video->frames == 2 && video->video_index[1].block_offset == offsets[1].offset);
+    assert(video->RAWI.xRes == 16 && video->RAWI.yRes == 8);
+    assert(strcmp((char *)video->IDNT.cameraName, "Pixel") == 0);
+    assert(getMlvTmMin(video) == localtime(&recorded)->tm_min);
+    /* The file itself has to stay open for reading frames. */
+    assert(fseek(video->file[0], 0, SEEK_SET) == 0 && fgetc(video->file[0]) == 'M');
+    freeMlvObject(video);
+    assert_closed(fd);
+}
+
 static void test_failed_open_closes_every_fd(enum damage damage)
 {
-    char error[256] = { 0 };
+    char error[MLV_ERROR_MESSAGE_SIZE] = { 0 };
 
     /* NO_FRAMES only fails when no chunk has a frame, so open it alone. */
     int alone = damaged_clip(damage);
     mlvObject_t * video = new_video();
-    assert(openMlvClip(video, &alone, 1, "alone.MLV", MLV_OPEN_FULL, error) != MLV_ERR_NONE);
+    assert(openMlvClip(video, &alone, 1, long_name(".MLV"), MLV_OPEN_FULL, error) != MLV_ERR_NONE);
     freeMlvObject(video);
     assert_closed(alone);
 
@@ -145,31 +202,33 @@ static void test_failed_open_closes_every_fd(enum damage damage)
     {
         int fds[3] = { good_clip(), damaged_clip(damage), good_clip() };
         video = new_video();
-        assert(openMlvClip(video, fds, 3, "chunks.MLV", MLV_OPEN_FULL, error) != MLV_ERR_NONE);
+        assert(openMlvClip(video, fds, 3, long_name(".MLV"), MLV_OPEN_FULL, error) != MLV_ERR_NONE);
         freeMlvObject(video);
         for (int i = 0; i < 3; ++i) assert_closed(fds[i]);
     }
 
     int mcraw = damaged_clip(damage);
     video = new_video();
-    assert(openMcrawClip(video, mcraw, "clip.mcraw", MLV_OPEN_FULL, error) != MLV_ERR_NONE);
+    assert(openMcrawClip(video, mcraw, long_name(".mcraw"), MLV_OPEN_FULL, error) != MLV_ERR_NONE);
     freeMlvObject(video);
     assert_closed(mcraw);
 
     int dark = damaged_clip(damage);
     video = new_video();
     video->llrawproc->dark_frame_fds[0] = dark;
-    assert(llrpValidateExtDarkFrame(video, "dark.MLV", error) != 0);
+    assert(llrpValidateExtDarkFrame(video, long_name(".MLV"), error) != 0);
     freeMlvObject(video);
     assert_closed(dark);
 }
 
 int main(void)
 {
+    test_info_block(0, 0);
     test_info_block(10, 10);
     test_info_block(255, 255);
     test_info_block(256, 255);
     test_info_block(1000000, 255);
+    test_mcraw_open();
     for (int damage = 0; damage < DAMAGE_COUNT; ++damage) test_failed_open_closes_every_fd(damage);
     puts("open_clip_test: OK");
     return 0;

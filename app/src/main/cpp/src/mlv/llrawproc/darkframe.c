@@ -106,7 +106,7 @@ static int df_load_ext(mlvObject_t * video, char * error_message)
     pthread_mutex_init(&df_mlv.g_mutexFind, NULL);
     pthread_mutex_init(&df_mlv.g_mutexCount, NULL);
     pthread_mutex_init(&df_mlv.cache_mutex, NULL);
-    char err_msg[256] = { 0 };
+    char err_msg[MLV_ERROR_MESSAGE_SIZE] = { 0 };
     int ret = openMlvClip(&df_mlv, &dark_frame_fd, 1,
                           video->llrawproc->dark_frame_filename,
                           MLV_OPEN_PREVIEW, err_msg);

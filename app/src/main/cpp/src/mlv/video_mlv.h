@@ -24,6 +24,8 @@ void printMlvInfo(mlvObject_t * video);
 /* Reads an MLV file in to a video object(mlvObject_t struct)
  * only puts frame indexes and metadata in to the mlvObject_t, 
  * no debayering or processing */
+/* error_message must hold at least MLV_ERROR_MESSAGE_SIZE bytes, longer messages are cut */
+#define MLV_ERROR_MESSAGE_SIZE 256
 int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int open_mode, char * error_message);
 int openMcrawClip(mlvObject_t * video, int fd, char * mcrawPath, int open_mode, char * error_message);
 
