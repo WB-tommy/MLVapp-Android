@@ -3,12 +3,14 @@ package fm.magiclantern.forum.domain.session
 import fm.magiclantern.forum.domain.model.ClipDetails
 import fm.magiclantern.forum.domain.model.DebayerAlgorithm
 import fm.magiclantern.forum.domain.model.ClipPreview
+import fm.magiclantern.forum.nativeInterface.NativeLib
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.concurrent.thread
 
 data class CpuProcessingPreviewRequirement(
     val required: Boolean = false,
@@ -18,9 +20,22 @@ data class CpuProcessingPreviewRequirement(
 /**
  * Single source of truth for the currently active clip.
  * All ViewModels that need clip data should observe this.
+ *
+ * Also the only owner of native clip handles: every handle opened through
+ * [loadClip] is closed exactly once, when it is replaced, cleared, rejected or
+ * its load is cancelled. Others may keep a copy of the handle; native calls on
+ * a closed handle do nothing.
  */
 @Singleton
-class ActiveClipHolder @Inject constructor() {
+class ActiveClipHolder internal constructor(
+    private val closeNativeClip: (Long) -> Unit
+) {
+    // Closing waits for the frame being decoded and for the cache threads.
+    @Inject
+    constructor() : this({ handle ->
+        thread(name = "ClipCloser") { NativeLib.closeClip(handle) }
+    })
+
     private val activationLock = Any()
     
     private val _activeClip = MutableStateFlow<ClipDetails?>(null)
@@ -141,36 +156,64 @@ class ActiveClipHolder @Inject constructor() {
     }
     
     /**
-     * Set the fully loaded clip as active.
+     * Run [load], which reports the native handle it opens. If the load fails or
+     * is cancelled, its result is lost, so the handle is closed here. Otherwise
+     * the caller must pass the clip to [activateClip] or [closeClip].
+     */
+    suspend fun <T> loadClip(load: suspend (onOpened: (Long) -> Unit) -> T): T {
+        var openedHandle = 0L
+        try {
+            return load { openedHandle = it }
+        } catch (t: Throwable) {
+            closeClip(openedHandle)
+            throw t
+        }
+    }
+
+    /** Close a loaded clip that will not be activated. */
+    fun closeClip(handle: Long) {
+        if (handle != 0L) closeNativeClip(handle)
+    }
+
+    /**
+     * Set the fully loaded clip as active and close the one it replaces.
      */
     fun activateClip(details: ClipDetails) {
         // Reset cut marks to defaults before activating, so PlayerViewModel
         // never reads stale marks from the previous clip in the race window
         // before GradingViewModel loads the new clip's grading data.
-        synchronized(activationLock) {
+        val previousHandle = synchronized(activationLock) {
+            val previous = _activeClip.value?.nativeHandle ?: 0L
             _currentCutIn.value = 1
             _currentCutOut.value = 0
             _previewDebayerMode.value = details.grading.debayerMode
             processingReceiptReady = false
             publishCpuProcessingRequirement(true)
             _activeClip.value = details
+            previous
         }
         _selectedPreview.value = details.preview
         _isLoading.value = false
+        // Close only after publishing, so observers are already leaving the old
+        // handle. Native ignores any that arrive late.
+        if (previousHandle != details.nativeHandle) closeClip(previousHandle)
     }
     
     /**
      * Clear the active clip (e.g., when clip is deleted or closed).
      */
     fun clearActiveClip() {
-        synchronized(activationLock) {
+        val previousHandle = synchronized(activationLock) {
+            val previous = _activeClip.value?.nativeHandle ?: 0L
             _activeClip.value = null
             _previewDebayerMode.value = DebayerAlgorithm.AMAZE
             processingReceiptReady = true
             publishCpuProcessingRequirement(false)
+            previous
         }
         _selectedPreview.value = null
         _isLoading.value = false
+        closeClip(previousHandle)
     }
     
     /**

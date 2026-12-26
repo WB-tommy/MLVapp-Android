@@ -134,7 +134,7 @@ class ClipListViewModel @Inject constructor(
             
             // Use new domain-based loading
             val result = runCatching {
-                repository.loadClipAsDetails(preview, cacheSizeMiB, cpuCores)
+                loadClipDetails(preview)
             }
 
             result.onSuccess { loadResult ->
@@ -154,7 +154,9 @@ class ClipListViewModel @Inject constructor(
                 }
                 
                 if (shouldPrompt && prompt != null) {
-                    // .fpm file is missing. Show prompt and wait.
+                    // .fpm file is missing. Show prompt and wait. The answer
+                    // reloads the clip, so this copy is not needed.
+                    activeClipHolder.closeClip(details.nativeHandle)
                     _uiState.update { state ->
                         state.copy(
                             isActivatingClip = false,
@@ -180,6 +182,11 @@ class ClipListViewModel @Inject constructor(
             }
         }
     }
+
+    private suspend fun loadClipDetails(preview: ClipPreview) =
+        activeClipHolder.loadClip { onOpened ->
+            repository.loadClipAsDetails(preview, cacheSizeMiB, cpuCores, onOpened)
+        }
 
     private fun reloadActiveClipIfUrisChanged(clipGuid: Long) {
         val activeClip = activeClipHolder.activeClip.value ?: return
@@ -276,7 +283,7 @@ class ClipListViewModel @Inject constructor(
             // Need to reload to get full details with nativeHandle
             viewModelScope.launch {
                 val result = runCatching {
-                    repository.loadClipAsDetails(preview, cacheSizeMiB, cpuCores)
+                    loadClipDetails(preview)
                 }
                 result.onSuccess { loadResult ->
                     loadResult.details?.let { activeClipHolder.activateClip(it) }

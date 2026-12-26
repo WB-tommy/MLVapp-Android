@@ -106,11 +106,15 @@ class ClipRepository @Inject constructor(
     /**
      * Load clip from a ClipPreview and return full ClipDetails with domain models.
      * This is the preferred method for new code - returns domain types directly.
+     *
+     * [onClipOpened] gets the native handle as soon as it exists, so the caller can
+     * close it if this call fails or is cancelled and never returns it.
      */
     suspend fun loadClipAsDetails(
         preview: ClipPreview,
         cacheSizeMiB: Long,
-        cpuCores: Int
+        cpuCores: Int,
+        onClipOpened: (Long) -> Unit
     ): ClipDetailsLoadResult = withContext(Dispatchers.IO) {
         val sortedUrisAndNames =
             preview.uris.zip(preview.fileNames).sortedByMlvFileRole { (_, fileName) -> fileName }
@@ -136,6 +140,7 @@ class ClipRepository @Inject constructor(
         )
 
         val nativeHandle = nativeMetadata.nativeHandle
+        onClipOpened(nativeHandle)
         val requiredFocusPixelMap = buildFocusPixelRequirementForPreview(
             nativeHandle = nativeHandle,
             clipGuid = preview.guid,

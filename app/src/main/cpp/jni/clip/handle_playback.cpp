@@ -575,8 +575,8 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_setMcrawParallelDecoder(
 extern "C" JNIEXPORT jlong JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_getAudioBufferSize(
     JNIEnv *env, jobject /* this */, jlong handle) {
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  auto *nativeClip = wrapper->mlv_object;
+  const ClipReadLock guard(handle);
+  auto *nativeClip = guard.clip;
   if (!nativeClip || !doesMlvHaveAudio(nativeClip)) {
     return 0;
   }
@@ -592,8 +592,8 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_getAudioBufferSize(
 extern "C" JNIEXPORT jint JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_getAudioBytesPerSample(
     JNIEnv *env, jobject /* this */, jlong handle) {
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  auto *nativeClip = wrapper->mlv_object;
+  const ClipReadLock guard(handle);
+  auto *nativeClip = guard.clip;
   if (!nativeClip || !doesMlvHaveAudio(nativeClip)) {
     return 0;
   }
@@ -616,9 +616,9 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_readAudioBuffer(
     return 0;
   }
 
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  auto *nativeClip = wrapper->mlv_object;
-  if (!doesMlvHaveAudio(nativeClip)) {
+  const ClipReadLock guard(handle);
+  auto *nativeClip = guard.clip;
+  if (!nativeClip || !doesMlvHaveAudio(nativeClip)) {
     return 0;
   }
 
