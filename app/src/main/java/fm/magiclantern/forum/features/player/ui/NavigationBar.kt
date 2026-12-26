@@ -54,6 +54,7 @@ fun NavigationBar(
     val isLoading by viewModel.isLoading.collectAsState()
     val totalFrames by viewModel.totalFrames.collectAsState()
     val currentFrame by viewModel.currentFrame.collectAsState()
+    val clipHandle by viewModel.clipHandle.collectAsState()
 
     // Cut In / Cut Out state from grading
     val grading by gradingViewModel?.currentGrading?.collectAsState()
@@ -70,7 +71,7 @@ fun NavigationBar(
         mutableStateOf(currentFrame.toFloat())
     }
 
-    val clipReady = viewModel.clipHandle.value != 0L && !isLoading
+    val clipReady = clipHandle != 0L && !isLoading
 
     Column(
         modifier = modifier
