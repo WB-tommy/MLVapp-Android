@@ -2803,8 +2803,9 @@ short_cut:
 
     /* Set imaginary lossless bit depth */
     setMlvLosslessBpp(video);
-    /* Check and set dual iso validity */
-    llrpSetDualIsoValidity(video, 0);
+    /* Check and set dual iso validity. df_load_ext() opens the dark frame into a
+     * bare object without llrawproc (upstream skips this for all previews) */
+    if(video->llrawproc) llrpSetDualIsoValidity(video, 0);
 
     /* NON compressed frame size */
     video->frame_size = (getMlvHeight(video) * getMlvWidth(video) * getMlvBitdepth(video)) / 8;
