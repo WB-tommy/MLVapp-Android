@@ -112,6 +112,21 @@ int free_fd_io(std::unique_ptr<FdIoContext> &io) {
   return ret;
 }
 
+static int write_video_packet(AVFormatContext *fmt_ctx,
+                              const AVCodecContext *codec_ctx,
+                              const AVStream *video_stream, AVPacket *pkt) {
+  // time_base is one frame. Without a duration the last frame has no length and
+  // players leave it out.
+  if (pkt->duration == 0)
+    pkt->duration = 1;
+  pkt->stream_index = video_stream->index;
+  av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
+  pkt->pos = -1;
+  const int ret = av_interleaved_write_frame(fmt_ctx, pkt);
+  av_packet_unref(pkt);
+  return ret < 0 ? EXPORT_ERROR_IO : EXPORT_SUCCESS;
+}
+
 // Drains the encoder and writes the trailer. MOV/MP4 keep their index in the
 // trailer, so the file is unplayable if any of this fails.
 static int finish_container(AVFormatContext *fmt_ctx, AVCodecContext *codec_ctx,
@@ -124,13 +139,10 @@ static int finish_container(AVFormatContext *fmt_ctx, AVCodecContext *codec_ctx,
       break;
     if (enc_ret < 0)
       return EXPORT_ERROR_FRAME_PROCESSING_FAILED;
-    pkt->stream_index = video_stream->index;
-    av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-    pkt->pos = -1;
-    const int write_ret = av_interleaved_write_frame(fmt_ctx, pkt);
-    av_packet_unref(pkt);
-    if (write_ret < 0)
-      return EXPORT_ERROR_IO;
+    const int write_ret =
+        write_video_packet(fmt_ctx, codec_ctx, video_stream, pkt);
+    if (write_ret != EXPORT_SUCCESS)
+      return write_ret;
   }
   return av_write_trailer(fmt_ctx) < 0 ? EXPORT_ERROR_IO : EXPORT_SUCCESS;
 }
@@ -540,9 +552,10 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
 
     while (true) {
       enc_ret = avcodec_receive_packet(codec_ctx, pkt);
-      if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF) {
+      if (enc_ret == AVERROR(EAGAIN)) {
         break;
       }
+      // Includes AVERROR_EOF: ending before the flush means frames are lost.
       if (enc_ret < 0) {
         char errbuf[AV_ERROR_MAX_STRING_SIZE];
         av_strerror(enc_ret, errbuf, sizeof(errbuf));
@@ -554,15 +567,9 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
         break;
       }
 
-      pkt->stream_index = video_stream->index;
-      av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-      pkt->pos = -1;
-      if (av_interleaved_write_frame(fmt_ctx, pkt) < 0) {
-        ret = EXPORT_ERROR_IO;
-        av_packet_unref(pkt);
+      ret = write_video_packet(fmt_ctx, codec_ctx, video_stream, pkt);
+      if (ret != EXPORT_SUCCESS)
         break;
-      }
-      av_packet_unref(pkt);
     }
     if (ret != EXPORT_SUCCESS)
       break;
@@ -827,9 +834,10 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
 
     while (true) {
       enc_ret = avcodec_receive_packet(codec_ctx, pkt);
-      if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF) {
+      if (enc_ret == AVERROR(EAGAIN)) {
         break;
       }
+      // Includes AVERROR_EOF: ending before the flush means frames are lost.
       if (enc_ret < 0) {
         char errbuf[AV_ERROR_MAX_STRING_SIZE];
         av_strerror(enc_ret, errbuf, sizeof(errbuf));
@@ -841,15 +849,9 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
         break;
       }
 
-      pkt->stream_index = video_stream->index;
-      av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-      pkt->pos = -1;
-      if (av_interleaved_write_frame(fmt_ctx, pkt) < 0) {
-        ret = EXPORT_ERROR_IO;
-        av_packet_unref(pkt);
+      ret = write_video_packet(fmt_ctx, codec_ctx, video_stream, pkt);
+      if (ret != EXPORT_SUCCESS)
         break;
-      }
-      av_packet_unref(pkt);
     }
     if (ret != EXPORT_SUCCESS)
       break;

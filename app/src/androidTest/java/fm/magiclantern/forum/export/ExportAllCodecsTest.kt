@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import fm.magiclantern.forum.features.export.model.*
 import fm.magiclantern.forum.nativeInterface.NativeLib
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -111,6 +112,7 @@ class ExportAllCodecsTest {
             addAll(generateH264Configs())
             addAll(generateH265Configs())
             addAll(generateDNxHRConfigs())
+            addAll(generateDNxHDConfigs())
             addAll(generateVP9Configs())
             addAll(generateTiffConfigs())
             addAll(generatePngConfigs())
@@ -237,9 +239,9 @@ class ExportAllCodecsTest {
         DnxhdProfile.entries.forEach { profile ->
             configs.add(
                 ExportTestConfig(
-                    name = "DNxHR_${profile.name}",
+                    name = "DNxHD_${profile.name}",
                     settings = ExportSettings(
-                        codec = ExportCodec.DNXHR,
+                        codec = ExportCodec.DNXHD,
                         dnxhdProfile = profile
                     ),
                     extension = ".mov"
@@ -412,6 +414,9 @@ class ExportAllCodecsTest {
         } else {
             Log.e(TAG, "✗ Some artifacts failed to copy.")
         }
+
+        val failed = results.filterNot { it.success }
+        assertTrue("Failed exports: ${failed.map { "${it.configName}: ${it.error}" }}", failed.isEmpty())
     }
 
     private fun exportWithConfig(testFile: File, config: ExportTestConfig): ExportResult {
@@ -583,6 +588,7 @@ class ExportAllCodecsTest {
             h265Container = h265Container,
             pngBitDepth = pngBitDepth,
             dnxhrProfile = dnxhrProfile,
+            dnxhdProfile = dnxhdProfile,
             vp9Quality = vp9Quality,
             debayerQuality = debayerQuality,
             smoothing = smoothing,
