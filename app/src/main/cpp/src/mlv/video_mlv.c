@@ -141,10 +141,11 @@ static int seek_to_next_known_block(FILE * in_file)
 {
     uint64_t read_ahead_size = 128 * 1024 * 1024;
     uint8_t * ahead = malloc(read_ahead_size);
+    if (!ahead) return 0;
 
     uint64_t read = fread(ahead, 1, read_ahead_size, in_file);
     file_set_pos(in_file, -read, SEEK_CUR);
-    for (uint64_t i = 0; i < read; i++)
+    for (uint64_t i = 0; i + 4 <= read; i++)
     {
         if (memcmp(ahead + i, "VIDF", 4) == 0 ||
             memcmp(ahead + i, "AUDF", 4) == 0 ||

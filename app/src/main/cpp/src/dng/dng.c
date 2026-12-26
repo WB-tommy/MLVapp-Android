@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <unistd.h>
 
 #include "dng.h"
 #include "dng_tag_codes.h"
@@ -1201,12 +1202,14 @@ int saveDngFrame(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t frame_
     return 0;
 }
 
-/* save DNG frame to a pre-opened file descriptor (Android: Java opens fd via SAF) */
+/* save DNG frame to a pre-opened file descriptor (Android: Java opens fd via SAF)
+ * always closes fd, returns 0 on success, 1 if writing failed, 2 if the frame could not be read */
 int saveDngFrameFd(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t frame_index, int fd, const char *prop_filename)
 {
     FILE* dngf = fdopen(fd, "wb");
     if (!dngf)
     {
+        close(fd);
         return 1;
     }
 
@@ -1214,7 +1217,7 @@ int saveDngFrameFd(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t fram
     if(dng_get_frame(mlv_data, dng_data, frame_index, prop_filename) != 0)
     {
         fclose(dngf);
-        return 1;
+        return 2;
     }
 
     /* write DNG header */
