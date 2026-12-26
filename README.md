@@ -19,6 +19,8 @@ The Kotlin and Jetpack Compose interface uses ViewModels, StateFlow and Hilt. Na
 
 In Settings, **Experimental RAW GPU Playback** enables a hybrid path for MotionCam and uncompressed or LJ92-compressed MLV. The CPU applies RAW corrections, then the GPU handles levels, white balance, bilinear demosaicing and grading during playback. The renderer uses the CPU path for settled stills and for processing combinations such as Dual ISO with highlight reconstruction. **MotionCam Parallel Playback Decoder** is on by default and enables up to four workers for type-7 MotionCam footage. [Playback settings](app/src/main/java/fm/magiclantern/forum/features/settings/ui/SettingScreen.kt) · [OpenGL renderer](app/src/main/java/fm/magiclantern/forum/features/player/MLVRenderer.kt)
 
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing playback, grading, export or the C core.
+
 ## Build and run
 
 The app targets ARM devices running Android 10 (API 29) or newer and packages `arm64-v8a` and `armeabi-v7a` native libraries.
