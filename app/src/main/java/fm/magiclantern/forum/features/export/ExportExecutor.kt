@@ -102,7 +102,7 @@ class ExportExecutor(
         nativeExportEngine.prepare()
         // If cancellation raced with prepare(), stop before creating any output.
         coroutineContext.ensureActive()
-        cleanupTempAudioForClip(clipName, clip.primaryFileName)
+        cleanupTempAudioForClip(clip.primaryFileName)
 
         if (exportSettings.codec == ExportCodec.AUDIO_ONLY) {
             exportAudioOnly(clip, outputDir, index, totalClips, clipName)
@@ -124,7 +124,6 @@ class ExportExecutor(
         val clipOutputDir = outputTarget.directory
 
         val sourceFileName = clip.primaryFileName
-        val baseName = sourceFileName.substringBeforeLast('.', sourceFileName)
         val exportOptions = exportSettings.toExportOptions(
             sourceFileName = sourceFileName,
             clipUriPath = clipOutputDir.uri.toString(),
@@ -158,7 +157,7 @@ class ExportExecutor(
             }
         } catch (throwable: Throwable) {
             cleanupPartialOutput(clipName, provider, outputTarget)
-            cleanupTempAudioForClip(clipName, clip.primaryFileName)
+            cleanupTempAudioForClip(clip.primaryFileName)
             throwable.exportCancellationCause()?.let { throw it }
             throw IllegalStateException(
                 "Failed to export ${exportSettings.codec.displayName} for $clipName: " +
@@ -168,16 +167,16 @@ class ExportExecutor(
         }
 
         try {
-            handleAudioArtifact(baseName, clipOutputDir)
+            handleAudioArtifact(sourceFileName, clipOutputDir)
             coroutineContext.ensureActive()
         } catch (throwable: Throwable) {
             throwable.exportCancellationCause()?.let { cancellation ->
                 cleanupPartialOutput(clipName, provider, outputTarget)
-                cleanupTempAudioForClip(clipName, clip.primaryFileName)
+                cleanupTempAudioForClip(clip.primaryFileName)
                 throw cancellation
             }
             cleanupPartialOutput(clipName, provider, outputTarget)
-            cleanupTempAudioForClip(clipName, clip.primaryFileName)
+            cleanupTempAudioForClip(clip.primaryFileName)
             throw IllegalStateException(
                 "Exported ${exportSettings.codec.displayName} for $clipName, " +
                     "but failed to move audio: " +
@@ -217,11 +216,11 @@ class ExportExecutor(
                 fileProvider = null
             )
             coroutineContext.ensureActive()
-            createdOutput = moveTempAudioToOutput(tempDir, clipName, outputDir)
+            createdOutput = moveTempAudioToOutput(tempDir, clipName, clip.primaryFileName, outputDir)
             coroutineContext.ensureActive()
         } catch (throwable: Throwable) {
             createdOutput?.let(::deleteDocumentQuietly)
-            cleanupTempAudioForClip(clipName, clip.primaryFileName)
+            cleanupTempAudioForClip(clip.primaryFileName)
             throwable.exportCancellationCause()?.let { throw it }
             throw IllegalStateException(
                 "Failed to export audio for $clipName: " +
@@ -345,13 +344,12 @@ class ExportExecutor(
     private fun moveTempAudioToOutput(
         tempDirPath: String,
         clipName: String,
+        sourceFileName: String,
         destinationDir: DocumentFile
     ): DocumentFile {
-        val baseName = clipName.substringBefore('.')
         val tempDir = File(tempDirPath)
         val audioFile = tempDir.listFiles()?.firstOrNull { file ->
-            file.isFile && file.name.endsWith(".wav") &&
-                (file.name.startsWith(baseName) || file.name.startsWith("${baseName}_"))
+            file.isFile && isTempAudioOf(file.name, sourceFileName)
         } ?: throw IllegalStateException("The selected clip does not contain exportable audio")
 
         val targetDocument = destinationDir.createFile("audio/wav", audioFile.name)
@@ -402,10 +400,10 @@ class ExportExecutor(
     }
 
     private fun handleAudioArtifact(
-        baseClipName: String,
+        sourceFileName: String,
         clipOutputDir: DocumentFile
     ) {
-        val tempAudio = locateTempAudioFile(baseClipName) ?: return
+        val tempAudio = locateTempAudioFile(sourceFileName) ?: return
         if (!tempAudio.exists()) {
             return
         }
@@ -427,7 +425,7 @@ class ExportExecutor(
                 deleteQuietly(tempAudio)
                 throwable.exportCancellationCause()?.let { throw it }
                 throw IllegalStateException(
-                    "Failed to move audio for $baseClipName: " +
+                    "Failed to move audio for $sourceFileName: " +
                         throwable.exportFailureMessage(default = throwable::class.java.simpleName),
                     throwable
                 )
@@ -437,37 +435,23 @@ class ExportExecutor(
         }
     }
 
-    private fun locateTempAudioFile(baseClipName: String): File? {
-        val searchDirs = listOfNotNull(filesDir, cacheDir)
-        searchDirs.forEach { dir ->
-            dir.listFiles()?.firstOrNull { file ->
-                file.isFile &&
-                    file.name.lowercase().endsWith(".wav") &&
-                    (file.name.startsWith(baseClipName) || file.name.startsWith("${baseClipName}_"))
-            }?.let { return it }
-        }
-        return null
+    // Exact names written by write_export_audio (export_handler.cpp). A prefix match would
+    // also take clip10.wav for clip1.
+    private fun isTempAudioOf(wavName: String, sourceFileName: String): Boolean {
+        val baseName = sourceFileName.substringBeforeLast('.')
+        val davinciSuffix = """(_1_\d+-\d{2}-\d{2}_0001_C0000)?\.wav"""
+        return Regex(Regex.escape(baseName) + davinciSuffix).matches(wavName)
     }
 
-    private fun cleanupTempAudioForClip(vararg clipNames: String) {
-        val baseNames = clipNames
-            .map { name ->
-                val leafName = name.substringAfterLast('/')
-                leafName.substringBeforeLast('.', leafName)
-            }
-            .filter { it.isNotBlank() }
-            .distinct()
-        if (baseNames.isEmpty()) return
+    private fun locateTempAudioFile(sourceFileName: String): File? =
+        listOf(filesDir, cacheDir).firstNotNullOfOrNull { dir ->
+            dir.listFiles()?.firstOrNull { it.isFile && isTempAudioOf(it.name, sourceFileName) }
+        }
 
-        listOfNotNull(filesDir, cacheDir).forEach { dir ->
+    private fun cleanupTempAudioForClip(sourceFileName: String) {
+        listOf(filesDir, cacheDir).forEach { dir ->
             dir.listFiles()?.forEach { file ->
-                if (
-                    file.isFile &&
-                    file.name.lowercase().endsWith(".wav") &&
-                    baseNames.any { baseName ->
-                        file.name.startsWith(baseName) || file.name.startsWith("${baseName}_")
-                    }
-                ) {
+                if (file.isFile && isTempAudioOf(file.name, sourceFileName)) {
                     deleteQuietly(file)
                 }
             }

@@ -182,13 +182,15 @@ internal class ClipGrouper(private val _uiState: MutableStateFlow<ClipListUiStat
         chunk: PreparedClipFile
     ): Int {
         return existing.indexOfFirst { preview ->
-            !preview.isMcraw && (
-                    (chunk.guid != 0L && preview.guid == chunk.guid) ||
-                            preview.fileNames.any { fileName ->
-                                mlvFileRole(fileName) == MlvFileRole.BaseMlv &&
-                                        mlvClipStem(fileName) == chunk.clipStem
-                            }
-                    )
+            !preview.isMcraw && if (chunk.guid != 0L) {
+                preview.guid == chunk.guid
+            } else {
+                // Unreadable GUID: the name is all we have.
+                preview.fileNames.any { fileName ->
+                    mlvFileRole(fileName) == MlvFileRole.BaseMlv &&
+                            mlvClipStem(fileName) == chunk.clipStem
+                }
+            }
         }
     }
 
@@ -201,12 +203,14 @@ internal class ClipGrouper(private val _uiState: MutableStateFlow<ClipListUiStat
     }
 
     private fun storePendingChunk(chunk: PreparedClipFile) {
-        pendingChunksByStem[chunk.clipStem] = dedupeAndSortPreparedFiles(
-            pendingChunksByStem[chunk.clipStem].orEmpty() + chunk
-        )
+        // By name only when the GUID is unreadable, so a known GUID never matches another recording.
         if (chunk.guid != 0L) {
             pendingChunksByGuid[chunk.guid] = dedupeAndSortPreparedFiles(
                 pendingChunksByGuid[chunk.guid].orEmpty() + chunk
+            )
+        } else {
+            pendingChunksByStem[chunk.clipStem] = dedupeAndSortPreparedFiles(
+                pendingChunksByStem[chunk.clipStem].orEmpty() + chunk
             )
         }
     }
