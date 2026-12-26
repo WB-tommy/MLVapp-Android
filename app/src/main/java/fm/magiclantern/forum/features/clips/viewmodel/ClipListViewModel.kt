@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * ViewModel for managing the clip list.
@@ -50,6 +51,7 @@ class ClipListViewModel @Inject constructor(
     val events: SharedFlow<ClipListEvent> = _events.asSharedFlow()
 
     private var currentLoadJob: Job? = null
+    private var activatedHandle = 0L
     private val promptedFocusPixelClips = mutableSetOf<Long>()
     private val pendingChunksByGuid = mutableMapOf<Long, List<PreparedClipFile>>()
     private val pendingChunksByStem = mutableMapOf<String, List<PreparedClipFile>>()
@@ -167,6 +169,7 @@ class ClipListViewModel @Inject constructor(
                 } else {
                     // Activate the clip directly with domain model
                     activeClipHolder.activateClip(details)
+                    activatedHandle = details.nativeHandle
                     
                     _uiState.update { state ->
                         state.copy(
@@ -176,6 +179,8 @@ class ClipListViewModel @Inject constructor(
                     }
                 }
             }.onFailure { throwable ->
+                // Whoever cancelled this load owns the loading state now.
+                if (throwable is CancellationException) throw throwable
                 _uiState.update { it.copy(isActivatingClip = false) }
                 activeClipHolder.setLoading(false)
                 _events.tryEmit(ClipListEvent.LoadFailed(clipGuid, throwable))
@@ -247,11 +252,23 @@ class ClipListViewModel @Inject constructor(
         val activeClipGuid = activeClipHolder.activeClip.value?.guid
         val removingActiveClip = activeClipGuid != null && guidsToRemove.contains(activeClipGuid)
 
+        val removingSelectedClip = _uiState.value.selectedClipGuid in guidsToRemove
+        if (removingSelectedClip) {
+            // It may still be loading and must not activate once it is gone.
+            currentLoadJob?.cancel()
+            activeClipHolder.setLoading(false)
+        }
+
         // Remove clips from the list
         _uiState.update { state ->
             state.copy(
                 clips = state.clips.filter { !guidsToRemove.contains(it.guid) },
-                selectedClipGuid = if (removingActiveClip) null else state.selectedClipGuid
+                selectedClipGuid = if (removingSelectedClip) {
+                    activeClipGuid.takeUnless { removingActiveClip }
+                } else {
+                    state.selectedClipGuid
+                },
+                isActivatingClip = state.isActivatingClip && !removingSelectedClip
             )
         }
 
@@ -271,6 +288,18 @@ class ClipListViewModel @Inject constructor(
         _removalState.update { ClipRemovalState() }
     }
 
+    /**
+     * This ViewModel and PlayerViewModel are both scoped to the Activity, so the
+     * player is gone too. Not called on rotation. The holder outlives the Activity
+     * and may already show a clip opened by a newer one, which must stay open.
+     */
+    override fun onCleared() {
+        if (activeClipHolder.activeClip.value?.nativeHandle == activatedHandle) {
+            activeClipHolder.clearActiveClip()
+        }
+        super.onCleared()
+    }
+
     fun dismissFocusPixelPrompt() {
         val prompt = _uiState.value.focusPixelPrompt ?: return
         if (_uiState.value.isFocusPixelDownloadInProgress) return
@@ -278,24 +307,15 @@ class ClipListViewModel @Inject constructor(
     }
 
     private fun activatePendingClip(clipGuid: Long) {
-        val preview = _uiState.value.clips.firstOrNull { it.guid == clipGuid }
-        if (preview != null) {
-            // Need to reload to get full details with nativeHandle
-            viewModelScope.launch {
-                val result = runCatching {
-                    loadClipDetails(preview)
-                }
-                result.onSuccess { loadResult ->
-                    loadResult.details?.let { activeClipHolder.activateClip(it) }
-                }
-            }
-        }
         _uiState.update { state ->
             state.copy(
                 isFocusPixelDownloadInProgress = false,
-                isActivatingClip = false,
-                focusPixelPrompt = null
+                focusPixelPrompt = state.focusPixelPrompt?.takeIf { it.clipGuid != clipGuid }
             )
+        }
+        // Another clip may have been selected while the map was downloading.
+        if (_uiState.value.selectedClipGuid == clipGuid) {
+            activateClipByGuid(clipGuid, forceReload = true)
         }
     }
 

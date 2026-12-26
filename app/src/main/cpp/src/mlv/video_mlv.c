@@ -1246,7 +1246,7 @@ void freeMlvObject(mlvObject_t * video)
 
     /* Stop caching and make sure using silly sleep trick */
     video->stop_caching = 1;
-    while (video->cache_thread_count) usleep(100);
+    while (isMlvObjectCaching(video)) usleep(100);
 
     /* Close all MLV file chunks */
     if(video->file) close_all_chunks(video->file, video->filenum);

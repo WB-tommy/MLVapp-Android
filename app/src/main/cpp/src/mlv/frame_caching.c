@@ -76,7 +76,7 @@ void setMlvRawCacheLimitMegaBytes(mlvObject_t * video, uint64_t megaByteLimit)
         {
             has_caching = 1;
             video->stop_caching = 1;
-            while (video->cache_thread_count) usleep(100);
+            while (isMlvObjectCaching(video)) usleep(100);
         }
 
         /* Resize cache block - to maximum allowed or enough to fit whole clip if it is smaller */
@@ -123,7 +123,7 @@ void setMlvRawCacheLimitFrames(mlvObject_t * video, uint64_t frameLimit)
         {
             has_caching = 1;
             video->stop_caching = 1;
-            while (video->cache_thread_count) usleep(100);
+            while (isMlvObjectCaching(video)) usleep(100);
         }
 
         /* Resize cache block - to maximum allowed or enough to fit whole clip if it is smaller */
