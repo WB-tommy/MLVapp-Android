@@ -165,12 +165,14 @@ static int seek_to_next_known_block(FILE * in_file)
 }
 
 /* Spanned multichunk MLV file handling */
-/* Android version: accepts pre-opened file descriptors from Java layer */
+/* Android version: accepts pre-opened file descriptors from Java layer.
+ * Takes ownership of every fd, also when it fails. */
 static FILE **load_all_chunks(int * fds, int numFds, int *entries)
 {
     FILE **files = malloc(sizeof(FILE*) * numFds);
     if (!files)
     {
+        for (int i = 0; i < numFds; i++) close(fds[i]);
         return NULL;
     }
 
@@ -183,6 +185,11 @@ static FILE **load_all_chunks(int * fds, int numFds, int *entries)
             for (int j = 0; j < i; j++)
             {
                 fclose(files[j]);
+            }
+            /* fclose() closed fds[0..i-1], the rest was never wrapped */
+            for (int j = i; j < numFds; j++)
+            {
+                close(fds[j]);
             }
             free(files);
             return NULL;
@@ -2178,6 +2185,10 @@ int openMcrawClip(mlvObject_t * video, int fd, char * mcrawPath, int open_mode, 
 
     if (res != 0)
     {
+        /* video->file is not set yet, so freeMlvObject can not close the fd */
+        if (mr_get_file_handle(ctx)) mr_decoder_close(ctx);
+        else close(fd);
+        mr_decoder_free(ctx);
         sprintf(error_message, "Could not open file:  %s", video->path);
         DEBUG( printf("\n%s\n", error_message); )
         return MLV_ERR_OPEN; // can not open file
@@ -2460,7 +2471,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
         {
             sprintf(error_message, "Zero byte size file:  %s", video->path);
             DEBUG( printf("\n%s\n", error_message); )
-            --video->filenum;
             return MLV_ERR_INVALID;
         }
         file_set_pos(video->file[i], 0, SEEK_SET); /* Start of file */
@@ -2470,7 +2480,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
         {
             sprintf(error_message, "File is too short to be a valid MLV:  %s", video->path);
             DEBUG( printf("\n%s\n", error_message); )
-            --video->filenum;
             return MLV_ERR_INVALID;
         }
         file_set_pos(video->file[i], 0, SEEK_SET); /* Start of file */
@@ -2487,7 +2496,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
         {
             sprintf(error_message, "File header is missing, invalid MLV:  %s", video->path);
             DEBUG( printf("\n%s\n", error_message); )
-            --video->filenum;
             return MLV_ERR_INVALID;
         }
 
@@ -2501,7 +2509,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
             {
                 sprintf(error_message, "Invalid blockSize '%u', corrupted file:  %s", block_header.blockSize, video->path);
                 DEBUG( printf("\n%s\n", error_message); )
-                --video->filenum;
                 return MLV_ERR_INVALID;
             }
 
@@ -2671,7 +2678,11 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
                 fread_err &= fread(&video->INFO, sizeof(mlv_info_hdr_t), 1, video->file[i]);
                 if(video->INFO.blockSize > sizeof(mlv_info_hdr_t))
                 {
-                    fread_err &= fread(&video->INFO_STRING, video->INFO.blockSize - sizeof(mlv_info_hdr_t), 1, video->file[i]);
+                    /* blockSize comes from the file, the rest of a longer block is skipped below */
+                    size_t info_size = video->INFO.blockSize - sizeof(mlv_info_hdr_t);
+                    if(info_size > sizeof(video->INFO_STRING) - 1) info_size = sizeof(video->INFO_STRING) - 1;
+                    fread_err &= fread(video->INFO_STRING, info_size, 1, video->file[i]);
+                    video->INFO_STRING[info_size] = '\0';
                 }
             }
             else if ( memcmp(block_header.blockType, "DISO", 4) == 0 )
@@ -2744,7 +2755,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
                     memcpy(block_type, block_header.blockType, 4);
                     sprintf(error_message, "Unknown blockType '%s' or corrupted file:  %s", block_type, video->path);
                     DEBUG( printf("\n%s\n", error_message); )
-                            --video->filenum;
                     return MLV_ERR_CORRUPTED;
                 }
                 continue;
@@ -2765,7 +2775,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
     {
         sprintf(error_message, "File read error:  %s", video->path);
         DEBUG( printf("\n%s\n", error_message); )
-        --video->filenum;
         return MLV_ERR_IO;
     }
     /* Return with error if no video frames found */
@@ -2773,7 +2782,6 @@ int openMlvClip(mlvObject_t * video, int * fds, int numFds, char * mlvPath, int 
     {
         sprintf(error_message, "No video frames found in:  %s", video->path);
         DEBUG( printf("\n%s\n", error_message); )
-        --video->filenum;
         return MLV_ERR_INVALID;
     }
 

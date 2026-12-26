@@ -62,6 +62,21 @@ namespace {
         freeProcessingObject(processing);
     }
 
+    std::vector<jint> copyFds(JNIEnv *env, jintArray fds) {
+        std::vector<jint> result(env->GetArrayLength(fds));
+        env->GetIntArrayRegion(fds, 0, static_cast<jsize>(result.size()),
+                               result.data());
+        return result;
+    }
+
+    // Only for failures before openMlvClip()/openMcrawClip(): those own the fds
+    // once called, even when they fail.
+    void closeFds(const std::vector<jint> &fds) {
+        for (const jint fd: fds) {
+            close(fd);
+        }
+    }
+
     bool shouldAutoEnableDualIso(mlvObject_t *clip) {
         return clip && clip->llrawproc &&
                llrpGetDualIsoValidity(clip) == DISO_VALID &&
@@ -76,6 +91,7 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
     char mlvErrMsg[256] = {0};
 
     mlvObject_t *nativeClip = nullptr;
+    std::vector<jint> fdList = copyFds(env, fds);
     const char *filePath = env->GetStringUTFChars(fileName, nullptr);
 
     int openMode = isFull ? MLV_OPEN_FULL : MLV_OPEN_PREVIEW;
@@ -83,9 +99,7 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
     if (filePath != nullptr) { // Always check for null after GetStringUTFChars
         bool isMcraw = endsWithIgnoreCase(filePath, ".mcraw");
 
-        jint *fdArray = env->GetIntArrayElements(fds, nullptr);
-        jsize numFds = env->GetArrayLength(fds);
-        if (!fdArray || numFds <= 0) {
+        if (fdList.empty()) {
             env->ReleaseStringUTFChars(fileName, filePath);
             return nullptr;
         }
@@ -101,21 +115,24 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
                                         : MCRAW_DECODER_BASELINE,
                 std::max<jint>(cores, 1));
             if (isMcraw) {
-                mlvErr = openMcrawClip(nativeClip, fdArray[0],
+                // MCRAW is a single file, so only the first fd is handed over.
+                closeFds({fdList.begin() + 1, fdList.end()});
+                mlvErr = openMcrawClip(nativeClip, fdList[0],
                                        (char *) filePath, openMode, mlvErrMsg);
             } else {
-                mlvErr = openMlvClip(nativeClip, fdArray, (int) numFds,
+                mlvErr = openMlvClip(nativeClip, fdList.data(), (int) fdList.size(),
                                      (char *) filePath, openMode, mlvErrMsg);
             }
         } else {
             mlvErr = MLV_ERR_OPEN;
         }
-        env->ReleaseIntArrayElements(fds, fdArray, JNI_ABORT);
     }
 
     if (!nativeClip || mlvErr != MLV_ERR_NONE) { /* handle error */
         if (nativeClip)
             freeMlvObject(nativeClip);
+        else
+            closeFds(fdList);
         if (filePath)
             env->ReleaseStringUTFChars(fileName, filePath);
         return nullptr;
@@ -160,6 +177,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
     if (!EnsureJniCacheInitialized(env)) {
         __android_log_print(ANDROID_LOG_ERROR, kJniTag,
                             "JNI cache not initialized");
+        close(fd);
         return nullptr;
     }
 
@@ -171,6 +189,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
     if (!fdArray) {
         __android_log_print(ANDROID_LOG_ERROR, kJniTag,
                             "Failed to allocate fdArray");
+        close(fd);
         return nullptr;
     }
     env->SetIntArrayRegion(fdArray, 0, 1, &fd);
@@ -357,9 +376,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
         JNIEnv *env, jobject /* this */, jintArray fds, jstring fileName,
         jlong cacheSize, jint cores, jboolean useParallelMcrawDecoder) {
 
+    const std::vector<jint> fdList = copyFds(env, fds);
     if (!EnsureJniCacheInitialized(env)) {
         __android_log_print(ANDROID_LOG_ERROR, kJniTag,
                             "JNI cache not initialized");
+        closeFds(fdList);
         return nullptr;
     }
 

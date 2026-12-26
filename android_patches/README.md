@@ -16,6 +16,10 @@ ownership, DNG descriptor export, Android build/header fixes, corrected Bayer
 GPU playback, MCRAW decoding, and the Android integration of the current Dual
 ISO strategy.
 
+The INFO block length check in `openMlvClip` (`mlv/video_mlv.c`) is not
+Android-specific. It fixes a buffer overflow that the desktop app also has and
+should be sent upstream to MLV-App.
+
 The former six-patch stack is retained under
 `archive/legacy_split_2026-07-13/` for history only. Do not apply it to the
 current upstream tree: patches 01 and 06 overlap changed upstream code, and a
