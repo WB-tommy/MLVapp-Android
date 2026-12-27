@@ -121,7 +121,7 @@ class ExportPayloadBuilderDualIsoTest {
     }
 
     @Test
-    fun `external dark frame is not advertised to fresh export handle`() {
+    fun `external dark frame reaches the export payload`() {
         val grading = ClipGradingData(
             rawCorrection = RawCorrectionSettings(
                 dualIso = DualIsoSettingsContract.MODE_HQ,
@@ -135,7 +135,8 @@ class ExportPayloadBuilderDualIsoTest {
             gradingSnapshot = mapOf(14L to grading)
         ).single().rawCorrection
 
-        assertEquals(0, raw.darkFrameEnabled)
+        assertEquals(1, raw.darkFrameEnabled)
+        assertEquals("content://dark-frame", raw.darkFrameUri)
         assertEquals(DualIsoSettingsContract.EV_AUTO, raw.dualIsoEvCorrection)
         assertEquals(DualIsoSettingsContract.BLACK_DELTA_AUTO, raw.dualIsoBlackDelta)
     }

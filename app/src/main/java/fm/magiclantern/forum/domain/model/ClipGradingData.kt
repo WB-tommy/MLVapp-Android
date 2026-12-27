@@ -204,20 +204,14 @@ fun RawCorrectionSettings.normalizedDualIso(): RawCorrectionSettings {
 }
 
 /**
- * Normalize settings for a fresh export decoder. External dark-frame data is
- * owned by the preview handle and is not available to the export handle, so it
- * must not be advertised as active there. Automatic Dual ISO sentinels remain
- * automatic and will be resolved again by the export decoder.
+ * Normalize settings for a fresh export decoder. Automatic Dual ISO sentinels
+ * remain automatic and will be resolved again by the export decoder.
  */
 fun RawCorrectionSettings.normalizedForExport(): RawCorrectionSettings {
     val normalized = normalizedDualIso()
-    return if (normalized.darkFrameEnabled == 1) {
-        normalized.copy(darkFrameEnabled = 0)
-    } else {
-        normalized.copy(
-            darkFrameEnabled = if (normalized.darkFrameEnabled == 2) 2 else 0
-        )
-    }
+    return normalized.copy(
+        darkFrameEnabled = normalized.darkFrameEnabled.takeIf { it in 0..2 } ?: 0
+    )
 }
 
 /** Apply the upstream force transition and re-arm all dependent auto values. */
@@ -279,10 +273,6 @@ fun RawCorrectionSettings.withResolvedDualIsoState(
 ): RawCorrectionSettings {
     val normalized = normalizedForExport()
     if (normalized.dualIso != DualIsoSettingsContract.MODE_HQ) return normalized
-
-    // The preview result includes subtraction unavailable to the fresh export
-    // handle. Re-run every automatic value after normalizing DF_EXT to Off.
-    if (darkFrameEnabled == 1) return normalized
 
     val resolved = snapshot.resolvedDualIsoValues() ?: return normalized
 

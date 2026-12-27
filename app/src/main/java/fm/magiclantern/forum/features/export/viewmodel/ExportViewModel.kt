@@ -12,7 +12,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fm.magiclantern.forum.domain.model.ClipPreview
 import fm.magiclantern.forum.features.clips.viewmodel.ClipListViewModel
-import fm.magiclantern.forum.features.export.ExportPayloadBuilder
 import fm.magiclantern.forum.features.export.ExportPreferences
 import fm.magiclantern.forum.features.export.ExportRequestBuilder
 import fm.magiclantern.forum.features.export.ExportService
@@ -312,19 +311,10 @@ class ExportViewModel(
             return false
         }
 
-        val gradingSnapshot = gradingViewModel.getAllGradingForExport()
         currentDraft = draft.copy(
             settings = uiState.value.settings,
-            gradingSnapshot = gradingSnapshot
+            gradingSnapshot = gradingViewModel.getAllGradingForExport()
         )
-        _uiState.update {
-            it.copy(
-                showDarkFrameWarning = ExportPayloadBuilder.usesExternalDarkFrame(
-                    draft.selectedClips.map { clip -> clip.guid },
-                    gradingSnapshot
-                )
-            )
-        }
         return true
     }
 
@@ -875,8 +865,7 @@ data class ExportUiState(
     val isFocusPixelDownloadInProgress: Boolean = false,
     val navigateToExportSettings: Boolean = false,
     val navigateToProgress: Boolean = false,
-    val focusPixelPromptStage: FocusPixelPromptStage? = null,
-    val showDarkFrameWarning: Boolean = false
+    val focusPixelPromptStage: FocusPixelPromptStage? = null
 )
 
 enum class FocusPixelPromptStage {
