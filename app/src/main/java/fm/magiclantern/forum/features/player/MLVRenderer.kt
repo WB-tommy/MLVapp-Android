@@ -16,12 +16,12 @@ import kotlin.math.abs
  * Preview renderer with two deliberately separate paths:
  *
  *  * Standard: native code returns fully processed RGB16 and GLES presents it.
- *  * Experimental RAW: native code decodes Bayer and applies only low-level
+ *  * GPU playback: native code decodes Bayer and applies only low-level
  *    CPU RAW corrections. GLES applies levels, Bayer-domain WB, bilinear
  *    demosaic, desktop-ordered Processing controls, colour/profile transforms,
  *    and native-generated LUTs.
  *
- * The experimental path never affects export and falls back to the standard path
+ * The GPU path never affects export and falls back to the standard path
  * when CPU RAW preparation or any required GLES resource is unavailable.
  * Clarity and shadows/highlights use a downsampled edge-aware luminance preview;
  * CPU preview/export retain the desktop recursive-bilateral reference.
