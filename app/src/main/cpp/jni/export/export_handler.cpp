@@ -287,7 +287,10 @@ void apply_color_grading(mlvObject_t *video,
   }
 
   // Gamut and camera-matrix mode both affect the WB-derived matrices.
-  desktop_processing::setWhiteBalance(processing, opts.temperature, opts.tint);
+  desktop_processing::setWhiteBalance(
+      processing,
+      opts.temperature < 0 ? initialWhiteBalanceKelvin(video) : opts.temperature,
+      opts.tint);
 
   // 5. EXR mode (Cyan Highlight Fix)
   if (opts.exr_mode) {

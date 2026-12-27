@@ -41,7 +41,8 @@ object ExportPayloadBuilder {
                     debayerMode = grading?.debayerMode ?: DebayerAlgorithm.AMAZE,
                     rawCorrection = (grading?.rawCorrection ?: clip.defaultRawCorrection())
                         .normalizedForExport(),
-                    colorGrading = grading?.colorGrading ?: ColorGradingSettings(),
+                    // Never opened: native export reads the white balance from the file.
+                    colorGrading = grading?.colorGrading ?: ColorGradingSettings(temperature = -1),
                     cutIn = grading?.cutIn ?: 1,
                     cutOut = grading?.cutOut ?: 0
                 )

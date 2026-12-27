@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.colorspace.ColorSpace
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import fm.magiclantern.forum.domain.model.ClipGradingData
 import fm.magiclantern.forum.domain.model.ClipPreview
+import fm.magiclantern.forum.domain.model.ColorGradingSettings
 import fm.magiclantern.forum.domain.model.DualIsoSettingsContract
 import fm.magiclantern.forum.domain.model.RawCorrectionSettings
 import org.junit.Assert.assertEquals
@@ -118,6 +119,21 @@ class ExportPayloadBuilderDualIsoTest {
         }
         assertEquals(-1, export(emptyMap()).focusPixels)
         assertTrue(export(emptyMap()).enabled)
+    }
+
+    @Test
+    fun `white balance choice is kept and only never opened clips read it from the file`() {
+        fun export(grading: Map<Long, ClipGradingData>) = ExportPayloadBuilder.build(
+            clips = listOf(clip(guid = 16L)),
+            gradingSnapshot = grading
+        ).single().colorGrading
+
+        // 6500 is also the class default, so it must not be mistaken for "no choice".
+        for (kelvin in listOf(3200, 6500)) {
+            val chosen = ColorGradingSettings(temperature = kelvin, tint = 5)
+            assertEquals(chosen, export(mapOf(16L to ClipGradingData(colorGrading = chosen))))
+        }
+        assertEquals(ColorGradingSettings(temperature = -1), export(emptyMap()))
     }
 
     @Test

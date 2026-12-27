@@ -313,7 +313,7 @@ data class ColorGradingSettings(
     val exposure: Float = 0f,                 // Exposure stops (-4.0 to 4.0)
     val contrast: Int = 0,                    // Contrast (-100 to 100)
     val pivot: Int = 75,                      // Contrast pivot (0-100)
-    val temperature: Int = 6500,              // White balance kelvin (2000-10000)
+    val temperature: Int = 6500,              // White balance kelvin (2000-10000); export only: -1=From file
     val tint: Int = 0,                        // Tint (-100 to 100)
     val saturation: Int = 0,                  // Saturation (-100 to 100)
     val vibrance: Int = 0,                    // Vibrance (-100 to 100)

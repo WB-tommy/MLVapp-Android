@@ -32,6 +32,12 @@ mlvObject_t *getMlvObject(
         bool useParallelMcrawDecoder,
         bool isFull);
 
+// White balance a clip starts with, shared by opening and export.
+inline int initialWhiteBalanceKelvin(mlvObject_t *clip) {
+    const int kelvin = static_cast<int>(getMlvWbKelvin(clip));
+    return kelvin > 0 ? kelvin : 6500;
+}
+
 JNIEXPORT jobject JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
         JNIEnv *env, jobject /* this */,
