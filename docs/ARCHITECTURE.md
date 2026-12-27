@@ -1,9 +1,24 @@
 # Architecture
 
-First draft, written from the code at `16422e5` and its git history. Nothing was run on a device. "Inferred" marks conclusions that were not traced in code. Please correct it: the [questions](#questions-for-the-owner) at the end matter most.
+Written from the code at `16422e5` and its git history, with the owner's decisions of 2026-12-27. Some behaviour was checked on an Android 16 emulator, nothing on a phone. "Inferred" marks conclusions that were not traced in code.
 
-**Design intent (from the owner):** this is a native Android port of desktop MLV-App, and playback goes through the GPU.
-**Code today:** the GPU path exists and works that way, but it is switched **off** by default and labelled "Experimental". A fresh install plays through the CPU.
+This is a native Android port of desktop MLV-App. It can play through the GPU, but that setting is **off** by default, so a fresh install plays through the CPU. Whether that changes is an [open question](#open-questions).
+
+## Design rules
+
+Decided by the owner. Check a change against these first.
+
+1. **Desktop MLV-App is the reference.** When behaviour is unclear, do what desktop does.
+2. **Keep changes to the C core small.** Prefer `cpp/jni` or Kotlin. General bug fixes in the core stay in `android_patches` and are not offered upstream for now.
+3. **CPU first, then GPU.** Every feature must work on the CPU, because export uses it. A GPU version for live playback comes after that.
+4. **Export is CPU-only.** Android has no usable GPU path for ProRes and similar formats. A hardware encoder may still do the encoding.
+5. **Paused frames are drawn by the CPU** with the clip's own debayer, so a still looks like the export.
+6. **GPU playback must match the export's white level and highlights.** A rougher clarity, shadows and highlights effect is accepted while playing.
+7. **Video is the master clock,** on purpose: some MLV clips have no audio.
+8. **Dual ISO with highlight reconstruction stays on CPU playback** until a faster version arrives from desktop.
+9. **Export must match the clip's settings:** it applies the external dark frame, and it does not switch the focus-pixel fix on when the user turned it off.
+
+Decided but not on `main` yet: matching white level and highlights (6), both parts of 9, and renaming the setting to "GPU playback" without "Experimental".
 
 ## What is desktop, what is Android
 
@@ -16,7 +31,7 @@ First draft, written from the code at `16422e5` and its git history. Nothing was
 
 The Android changes in the core are file descriptor I/O (SAF), the corrected-Bayer output for the GPU, the parallel MCRAW decoder, Dual ISO integration, dark-frame ownership, cache and parameter locking, and DNG output to a descriptor.
 
-**Rule for changing `cpp/src`:** the tree must always equal the desktop baseline plus `android_patches/current_upstream_android_delta.patch.gz`. Any edit there must regenerate that patch and the SHA-256 manifests in the same change, and pass the rehearsal in [android_patches/README.md](../android_patches/README.md). If a fix can live in `cpp/jni`, put it there (inferred from how the code is laid out). Two branches that both edit the core always conflict in the generated files; the second one regenerates them.
+**Rule for changing `cpp/src`:** the tree must always equal the desktop baseline plus `android_patches/current_upstream_android_delta.patch.gz`. Any edit there must regenerate that patch and the SHA-256 manifests in the same change, and pass the rehearsal in [android_patches/README.md](../android_patches/README.md). Two branches that both edit the core always conflict in the generated files; the second one regenerates them.
 
 ## Playback pipeline
 
@@ -52,14 +67,20 @@ The last group of effects has no controls in the Android app yet, so users canno
 
 With the GPU setting on, the CPU path is still used for:
 
-- **Paused stills.** 250 ms after playback, scrubbing or a slider stops, the frame is redrawn by the CPU with the clip's own debayer. This is deliberate (`dfed982`, "use cpu for a still and gpu for liveview").
+- **Paused stills.** 250 ms after playback, scrubbing or a slider stops, the frame is redrawn by the CPU with the clip's own debayer. Added in `dfed982`, "use cpu for a still and gpu for liveview".
 - **Highlight reconstruction together with Dual ISO,** or any effect from the "not implemented" row.
 - **Until the clip's saved settings have been applied** after opening it.
 - **After a hard failure:** a shader or texture error, a frame larger than the GL texture limit, a decode error, or classic MLV with a Bayer order other than RGGB. It lasts until another clip is opened or the GL surface is recreated (for example by entering fullscreen); shader setup failures only clear with a new surface.
 
-**Known limit:** the CPU path uses a texture three times the clip width. If that exceeds the GL limit (wider than 2730 pixels on an 8192 device, 5461 on 16384), the picture goes black. This hits paused stills even when the GPU plays the clip fine.
+**Known limit:** the CPU path uses a texture three times the clip width. If that exceeds the GL limit (wider than 2730 pixels on an 8192 device, 5461 on 16384), the picture goes black. This hits paused stills even when the GPU plays the clip fine. (Confirmed on the emulator with a 5600-pixel clip.) A paused frame can also turn black for a moment when the CPU redraw finds the clip busy right after GPU playback; the next redraw corrects it.
 
-The background frame cache debayers the start of the clip with AMaZE on CPU threads (256 to 1536 MiB). It is on for CPU playback and switched off whenever the GPU path is active.
+### The frame cache
+
+On CPU playback, background threads debayer the start of the clip with AMaZE into 256 to 1536 MiB of memory. The cache is off while the GPU path is active.
+
+- The core code comes from desktop, but desktop never uses it: its menu entry has been hidden since 2017 and it calls `disableMlvCaching` after opening a clip and at every debayer change. Android leaves it on.
+- A cached frame is always AMaZE, whatever debayer the clip uses, and not exactly the AMaZE of the export (the cache skips the white-balance step before debayer).
+- Changing a RAW correction empties the cache. If it was already full, it is not refilled, and the memory stays in use.
 
 ### How it got here
 
@@ -73,6 +94,8 @@ The background frame cache debayers the start of the clip with AMaZE on CPU thre
 
 ## Where GPU playback and export can disagree
 
+Points 1 and 2 are bugs to fix (rule 6). Points 3 and 4 are accepted.
+
 1. **White level.** The core lowers it to 99.3% before scaling. The GPU path uses the full value, so its linear values are about 0.8% lower (for black 2048, white 15000), and clipped highlights look different.
 2. **Highlight reconstruction.** It only acts on fully clipped green, so point 1 makes it act on fewer pixels. Below about -1.2 exposure, rounding can stop it on the GPU for some values (inferred from the arithmetic).
 3. **Clarity, shadows, highlights.** The core uses a full-size edge-aware blur in RGB. The shader uses 9 brightness samples at 1/8 size.
@@ -80,7 +103,7 @@ The background frame cache debayers the start of the clip with AMaZE on CPU thre
 
 The tone tables, matrices, contrast, vibrance, saturation, gamut and AgX steps follow the same formulas as the core.
 
-Independent of the GPU: export does not apply an external dark frame, and it switches the focus-pixel fix on for cameras that need it even if the user turned it off.
+Independent of the GPU, and against rule 9: export does not apply an external dark frame, and it switches the focus-pixel fix on for cameras that need it even if the user turned it off.
 
 ## Export
 
@@ -94,25 +117,11 @@ It differs from playback on purpose: export needs the chosen debayer, 16-bit fra
 - **Settings:** the player and grading view models each use their own single-lane background dispatcher for native calls. Every change raises `processingVersion`, which triggers a redraw.
 - **Cache threads:** four or more, CPU playback only.
 - **Audio:** the whole track is loaded into memory when the clip opens, and a background coroutine feeds `AudioTrack`.
-- **Sync:** audio is positioned at the start and on seeks. Video then runs on its own frame timer; the audio clock is never read back. Slow frames are skipped because redraw requests merge.
+- **Sync:** video is the master clock (rule 7). Audio is positioned at the start and on seeks, then runs freely. Video advances one frame after each wait of a whole number of milliseconds, and late wake-ups are not made up, so it drifts away from the audio. Desktop works out the frame from the time that has passed and does not drift. Slow frames are skipped because redraw requests merge.
 - **Locks:** `render_mutex` covers a whole frame. If it is busy, the renderer keeps the previous picture. `processing_mutex` protects grading and RAW settings.
 - **Lifetime:** `openClip` returns a pointer that Kotlin stores as a `Long`; `ActiveClipHolder` publishes the current one. On `main` nothing calls `closeClip`, so every opened clip stays in memory. Pull request #5 fixes this.
 
-## Questions for the owner
+## Open questions
 
-Reply with the number and a letter or yes/no.
-
-1. Should GPU playback be **on** for a fresh install? (This also turns it on for users who never touched the switch.)
-2. The switch in Settings: **A** keep it as "Experimental", **B** keep it but rename it "GPU playback", **C** remove it and fall back automatically?
-3. Paused frames are redrawn by the CPU with the clip's debayer. Keep that?
-4. Should GPU playback match the export's white level and highlights, so nothing shifts on pause?
-5. Is a rougher clarity, shadows and highlights effect acceptable while playing?
-6. Dual ISO with highlight reconstruction: **A** slow CPU playback (today), **B** GPU playback without the reconstruction, **C** build it for the GPU?
-7. New effects such as LUT, sharpening or curves: **A** must work on the GPU before release, **B** may start with CPU playback?
-8. The CPU frame cache: **A** keep it for the fallback, **B** remove it once GPU is the default?
-9. A cached frame shows AMaZE even if the clip uses another debayer. Is that intended?
-10. Should export stay CPU-only?
-11. Real-Time Playback does not follow the audio clock. Should it?
-12. Should export apply the external dark frame?
-13. Export forces the focus-pixel fix on for cameras that need it. Intended?
-14. General bug fixes in the C core: **A** keep them only in `android_patches`, **B** also offer them to desktop MLV-App?
+1. Should GPU playback be **on** for a fresh install? Undecided: compatibility with other devices was the concern.
+2. The CPU frame cache: keep, change or remove? Undecided: the change to the core must be as small as possible.
