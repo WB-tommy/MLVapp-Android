@@ -71,7 +71,7 @@ namespace {
 } // namespace
 
 mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
-                          jlong cacheSize, jint cores,
+                          jlong /* cacheSize */, jint cores,
                           bool useParallelMcrawDecoder, bool isFull) {
     int mlvErr = MLV_ERR_NONE;
     char mlvErrMsg[256] = {0};
@@ -93,9 +93,12 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
 
         nativeClip = initMlvObject();
         if (nativeClip != nullptr) {
-            /* Apply decoder policy before open starts cache workers. Keep the
-             * established four cache workers during open, but give each RAW
-             * decode the caller's bounded CPU budget from frame 0. */
+            /* Frame cache off, as in desktop: it holds AMaZE frames whatever
+             * debayer the clip uses. Before open, so that no worker starts and
+             * no memory is reserved. */
+            disableMlvCaching(nativeClip);
+            setMlvRawCacheLimitMegaBytes(nativeClip, 0);
+            /* Give each RAW decode the caller's bounded CPU budget from frame 0. */
             setMlvMcrawDecoder(
                 nativeClip,
                 useParallelMcrawDecoder ? MCRAW_DECODER_ROW_PARALLEL
@@ -125,7 +128,6 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
     env->ReleaseStringUTFChars(fileName, filePath);
 
     nativeClip->processing = initProcessingObject();
-    setMlvRawCacheLimitMegaBytes(nativeClip, cacheSize);
     setMlvCpuCores(nativeClip, std::max<jint>(cores, 1));
 
     return nativeClip;

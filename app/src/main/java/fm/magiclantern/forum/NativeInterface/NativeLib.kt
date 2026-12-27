@@ -85,12 +85,6 @@ object NativeLib {
         toneLut: ByteBuffer
     ): Boolean
 
-    /** Enables or disables the CPU RGB frame cache for RAW GPU preview mode. */
-    external fun setRawGpuPreviewCaching(
-        handle: Long,
-        enabled: Boolean
-    ): Boolean
-
     /** Selects the shared MCRAW type-7 decoder for this clip's CPU/GPU paths. */
     external fun setMcrawParallelDecoder(
         handle: Long,

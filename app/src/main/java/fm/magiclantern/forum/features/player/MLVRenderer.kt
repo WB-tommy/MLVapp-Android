@@ -563,7 +563,7 @@ class MlvRenderer(
     private var gpuFailureLogged = false
     private var gpuPathLoggedBackend = DECODER_BACKEND_UNSET
     private var processedGpuFrameHandle = 0L
-    private var cacheRestoreRequestedHandle = 0L
+    private var reportedGpuFailureHandle = 0L
     private var pendingNativeCpuFallbackHandle = 0L
     private var pendingNativeCpuFallbackVersion = Long.MIN_VALUE
     private var gpuStateFailureCount = 0
@@ -662,7 +662,7 @@ class MlvRenderer(
             gpuHardFailure = false
             gpuFailureLogged = false
             gpuFailureHandle = 0L
-            cacheRestoreRequestedHandle = 0L
+            reportedGpuFailureHandle = 0L
         }
 
         if (clipHandle == 0L || videoWidth <= 0 || videoHeight <= 0) {
@@ -685,10 +685,9 @@ class MlvRenderer(
             !viewModel.requiresCpuProcessingPreview() &&
             !viewModel.requiresRawGpuNativeCpuFallback(clipHandle, processingVersion)
         if (!wantsGpu) {
-            // The ViewModel restores normal caching when the experiment is
-            // disabled. Clear the per-handle notification marker so a later
+            // Clear the per-handle notification marker so a later
             // context/clip attempt can report its own hard failure.
-            cacheRestoreRequestedHandle = 0L
+            reportedGpuFailureHandle = 0L
         }
 
         if (wantsGpu && !gpuHardFailure) {
@@ -719,16 +718,11 @@ class MlvRenderer(
             val fallbackVersion = pendingNativeCpuFallbackVersion
             pendingNativeCpuFallbackHandle = 0L
             pendingNativeCpuFallbackVersion = Long.MIN_VALUE
-            // Defer cache restoration until after this frame's CPU draw so its
-            // fillFrame16 try-lock cannot lose to the cache-policy transition.
             viewModel.reportRawGpuRequiresCpuProcessing(clipHandle, fallbackVersion)
         }
 
-        if (wantsGpu && gpuHardFailure && cacheRestoreRequestedHandle != clipHandle) {
-            // Request restoration only after the same-frame CPU draw. Otherwise
-            // the async cache transition can win render_mutex and make that
-            // immediate fallback miss its frame.
-            cacheRestoreRequestedHandle = clipHandle
+        if (wantsGpu && gpuHardFailure && reportedGpuFailureHandle != clipHandle) {
+            reportedGpuFailureHandle = clipHandle
             viewModel.reportRawGpuHardFailure(clipHandle)
         }
 
@@ -1625,7 +1619,7 @@ class MlvRenderer(
         gpuFailureLogged = false
         gpuPathLoggedBackend = DECODER_BACKEND_UNSET
         processedGpuFrameHandle = 0L
-        cacheRestoreRequestedHandle = 0L
+        reportedGpuFailureHandle = 0L
         pendingNativeCpuFallbackHandle = 0L
         pendingNativeCpuFallbackVersion = Long.MIN_VALUE
         gpuStateFailureCount = 0

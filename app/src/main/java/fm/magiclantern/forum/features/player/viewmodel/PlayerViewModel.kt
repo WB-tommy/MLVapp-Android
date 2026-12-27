@@ -50,7 +50,7 @@ class PlayerViewModel @Inject constructor(
         val handle: Long,
         val processingVersion: Long
     )
-    private data class RawGpuCachePolicy(
+    private data class RawGpuPolicy(
         val details: ClipDetails?,
         val gpuEnabled: Boolean,
         val failure: RawGpuFailureKey?,
@@ -230,7 +230,7 @@ class PlayerViewModel @Inject constructor(
                 cpuProcessingPreviewRequirement,
                 nativeCpuFallbackForCurrentVersion
             ) { details, gpuEnabled, failure, requirement, nativeCpuFallback ->
-                RawGpuCachePolicy(
+                RawGpuPolicy(
                     details,
                     gpuEnabled,
                     failure,
@@ -252,35 +252,22 @@ class PlayerViewModel @Inject constructor(
                         failure.handle == details.nativeHandle
                     val requiresCpu = gpuEnabled &&
                         (policy.requirement.required || nativeCpuFallbackMatches)
-                    rawGpuReady.value = null
-                    // Background RGB caching also runs llrawproc while sharing
-                    // per-frame RAW metadata and correction state. Disable it for
-                    // corrected-Bayer playback, then restore it for a disabled,
-                    // hard-failed, or full-CPU processing path.
-                    val configured = NativeLib.setRawGpuPreviewCaching(
-                        details.nativeHandle,
-                        !gpuEnabled || failureMatches || requiresCpu
-                    )
-                    if (!configured) {
-                        Log.w(tag, "Could not configure RAW GPU preview cache mode")
+                    rawGpuReady.value = if (
+                        gpuEnabled && !failureMatches && !requiresCpu
+                    ) {
+                        RawGpuReadyKey(
+                            details.nativeHandle,
+                            policy.requirement.revision
+                        )
                     } else {
-                        rawGpuReady.value = if (
-                            gpuEnabled && !failureMatches && !requiresCpu
-                        ) {
-                            RawGpuReadyKey(
-                                details.nativeHandle,
-                                policy.requirement.revision
-                            )
-                        } else {
-                            null
-                        }
-                        // A native-only fallback is reported by the renderer
-                        // after its same-frame CPU draw. Do not bump its version
-                        // while active; the completed exit transition still gets
-                        // the normal post-cache redraw below.
-                        if (!nativeCpuFallbackMatches) {
-                            activeClipHolder.notifyProcessingChanged()
-                        }
+                        null
+                    }
+                    // A native-only fallback is reported by the renderer
+                    // after its same-frame CPU draw. Do not bump its version
+                    // while active; the completed exit transition still gets
+                    // the normal redraw below.
+                    if (!nativeCpuFallbackMatches) {
+                        activeClipHolder.notifyProcessingChanged()
                     }
                 } else {
                     rawGpuReady.value = null

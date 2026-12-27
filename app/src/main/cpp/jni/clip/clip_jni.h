@@ -87,12 +87,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillRawGpuPreviewState(
         jobject toneLutByteBuffer);
 
 JNIEXPORT jboolean JNICALL
-Java_fm_magiclantern_forum_nativeInterface_NativeLib_setRawGpuPreviewCaching(
-        JNIEnv *env, jclass /*clazz*/,
-        jlong handle,
-        jboolean enabled);
-
-JNIEXPORT jboolean JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_setMcrawParallelDecoder(
         JNIEnv *env, jclass /*clazz*/,
         jlong handle,

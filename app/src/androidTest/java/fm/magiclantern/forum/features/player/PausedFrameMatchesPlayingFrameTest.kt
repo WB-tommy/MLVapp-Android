@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import fm.magiclantern.forum.data.repository.ClipRepository
 import fm.magiclantern.forum.domain.model.ClipPreview
 import fm.magiclantern.forum.domain.model.ColorGradingSettings
+import fm.magiclantern.forum.domain.model.DebayerAlgorithm
 import fm.magiclantern.forum.domain.session.ActiveClipHolder
 import fm.magiclantern.forum.features.player.viewmodel.PlayerViewModel
 import fm.magiclantern.forum.features.settings.viewmodel.SettingsRepository
@@ -123,6 +124,22 @@ class PausedFrameMatchesPlayingFrameTest {
         assertSamePixel("busy", 256, playing, paused)
     }
 
+    @Test
+    fun pausedFrameUsesTheDebayerOfTheClip() {
+        // Narrow stripes, which every debayer interpolates differently.
+        writeClip(IntArray(100) { if (it % 2 == 0) 3000 else 12000 }, 512, 128)
+        val (_, bilinear) = playThenPause(
+            512, 128, ColorGradingSettings(), gpu = false, debayer = DebayerAlgorithm.BILINEAR
+        )
+        val (_, amaze) = playThenPause(
+            512, 128, ColorGradingSettings(), gpu = false, debayer = DebayerAlgorithm.AMAZE
+        )
+        val changed = (0 until 512).count { x ->
+            !bilinear.pixel(x, 64).contentEquals(amaze.pixel(x, 64))
+        }
+        assertTrue("only $changed of 512 pixels changed", changed > 100)
+    }
+
     private class Pixels(private val rgba: ByteBuffer, private val width: Int) {
         fun pixel(x: Int, y: Int) =
             IntArray(3) { rgba.get((y * width + x) * 4 + it).toInt() and 0xff }
@@ -143,7 +160,8 @@ class PausedFrameMatchesPlayingFrameTest {
         viewHeight: Int,
         grading: ColorGradingSettings,
         gpu: Boolean = true,
-        busy: Boolean = false
+        busy: Boolean = false,
+        debayer: DebayerAlgorithm = DebayerAlgorithm.AMAZE
     ): Pair<Pixels, Pixels> {
         runBlocking { settings.setExperimentalRawGpuPreview(gpu) }
         val preview = ClipPreview(
@@ -165,6 +183,7 @@ class PausedFrameMatchesPlayingFrameTest {
         instrumentation.runOnMainSync {
             player = PlayerViewModel(settings, holder)
             holder.activateClip(details)
+            holder.setPreviewDebayerMode(debayer)
             holder.completeProcessingReceiptRestore(handle, details.guid, false)
         }
         try {

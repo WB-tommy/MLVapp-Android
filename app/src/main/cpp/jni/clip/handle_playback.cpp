@@ -527,37 +527,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillRawGpuPreviewState(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_fm_magiclantern_forum_nativeInterface_NativeLib_setRawGpuPreviewCaching(
-    JNIEnv * /*env*/, jclass /*clazz*/, jlong handle, jboolean enabled) {
-  if (handle == 0) {
-    return JNI_FALSE;
-  }
-
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  // Cache control is dispatched off the UI/GL threads and must not be lost to
-  // a transient in-flight render. Wait for that render to finish, then make
-  // the requested benchmark state deterministic.
-  std::lock_guard<std::mutex> lock(wrapper->render_mutex);
-
-  mlvObject_t *nativeClip = wrapper->mlv_object;
-  if (!isUsableRawClip(nativeClip)) {
-    return JNI_FALSE;
-  }
-
-  const bool cachingEnabled = nativeClip->stop_caching == 0;
-  const bool shouldEnable = enabled == JNI_TRUE;
-  if (cachingEnabled != shouldEnable) {
-    if (shouldEnable) {
-      enableMlvCaching(nativeClip);
-    } else {
-      disableMlvCaching(nativeClip);
-    }
-  }
-
-  return JNI_TRUE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_setMcrawParallelDecoder(
     JNIEnv * /*env*/, jclass /*clazz*/, jlong handle, jboolean enabled) {
   if (handle == 0) {
