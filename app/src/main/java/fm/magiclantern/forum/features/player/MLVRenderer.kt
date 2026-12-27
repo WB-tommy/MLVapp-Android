@@ -779,6 +779,10 @@ class MlvRenderer(
             height
         )
         val decodeNs = System.nanoTime() - decodeStart
+        if (!decoded && viewModel.settledStillPreview.value) {
+            // Nothing else redraws a paused picture once the clip is free again.
+            viewModel.retrySettledStill()
+        }
 
         if (decoded) {
             if (!ensureStandardTexture(width, height)) return DrawResult(false, decodeNs)

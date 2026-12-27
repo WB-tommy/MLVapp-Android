@@ -23,6 +23,7 @@ import fm.magiclantern.forum.nativeInterface.NativeLib
 import fm.magiclantern.forum.nativeInterface.RawCorrectionNative
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -117,11 +118,12 @@ class PausedFrameMatchesPlayingFrameTest {
     }
 
     @Test
-    fun pausingWhileTheClipIsBusyKeepsThePicture() {
-        writeClip(intArrayOf(8000), 1024, 512)
+    fun pausingWhileTheClipIsBusyKeepsThePictureAndRedrawsOnce() {
+        // Narrow stripes, so that the still differs from the playing frame.
+        writeClip(IntArray(200) { if (it % 2 == 0) 3000 else 12000 }, 1024, 512)
         val (playing, paused) = playThenPause(1024, 512, ColorGradingSettings(), busy = true)
-        assertTrue("paused frame is black", paused.pixel(256, 64).min() > 100)
-        assertSamePixel("busy", 256, playing, paused)
+        val changed = countChangedPixels(playing, paused, 1024)
+        assertTrue("only $changed of 1024 pixels changed", changed > 200)
     }
 
     @Test
@@ -134,9 +136,7 @@ class PausedFrameMatchesPlayingFrameTest {
         val (_, amaze) = playThenPause(
             512, 128, ColorGradingSettings(), gpu = false, debayer = DebayerAlgorithm.AMAZE
         )
-        val changed = (0 until 512).count { x ->
-            !bilinear.pixel(x, 64).contentEquals(amaze.pixel(x, 64))
-        }
+        val changed = countChangedPixels(bilinear, amaze, 512)
         assertTrue("only $changed of 512 pixels changed", changed > 100)
     }
 
@@ -144,6 +144,9 @@ class PausedFrameMatchesPlayingFrameTest {
         fun pixel(x: Int, y: Int) =
             IntArray(3) { rgba.get((y * width + x) * 4 + it).toInt() and 0xff }
     }
+
+    private fun countChangedPixels(first: Pixels, second: Pixels, width: Int) =
+        (0 until width).count { x -> !first.pixel(x, 64).contentEquals(second.pixel(x, 64)) }
 
     private fun assertSamePixel(label: String, x: Int, playing: Pixels, paused: Pixels) {
         val live = playing.pixel(x, 64)
@@ -201,10 +204,17 @@ class PausedFrameMatchesPlayingFrameTest {
                 player.setCurrentFrame(frame ?: 0)
             }
             waitUntil { player.settledStillPreview.value }
-            val otherCalls = if (busy) keepBusy(handle) else null
+            if (busy) {
+                val otherCalls = keepBusy(handle)
+                val blocked = draw(renderer, viewWidth, viewHeight)
+                otherCalls.forEach { it.interrupt() }
+                otherCalls.forEach { it.join() }
+                assertEquals("busy", 0, countChangedPixels(playing, blocked, viewWidth))
+                waitUntil { player.stillRedrawRequests.value == 1 }
+            }
             val paused = draw(renderer, viewWidth, viewHeight)
-            otherCalls?.interrupt()
-            otherCalls?.join()
+            Thread.sleep(200)
+            assertEquals("redraws", if (busy) 1 else 0, player.stillRedrawRequests.value)
             return playing to paused
         } finally {
             instrumentation.runOnMainSync {
@@ -214,14 +224,23 @@ class PausedFrameMatchesPlayingFrameTest {
         }
     }
 
-    /** Decodes on another thread, so that the renderer finds the clip locked. */
-    private fun keepBusy(handle: Long): Thread {
-        val buffer = ByteBuffer.allocateDirect(clipWidth * clipHeight * 6)
+    /**
+     * Decodes on other threads, so that the renderer finds the clip locked. Several
+     * threads, because one alone leaves the clip free between two decodes.
+     */
+    private fun keepBusy(handle: Long): List<Thread> {
         val started = CountDownLatch(1)
-        return thread {
-            while (!Thread.currentThread().isInterrupted) {
-                NativeLib.fillFrame16(handle, 1, 1, buffer, clipWidth, clipHeight)
-                started.countDown()
+        return List(3) {
+            val buffer = ByteBuffer.allocateDirect(clipWidth * clipHeight * 6)
+            thread {
+                var frame = 0
+                while (!Thread.currentThread().isInterrupted) {
+                    // Another frame each time: the last one is kept and needs no decode.
+                    if (NativeLib.fillFrame16(handle, frame, 1, buffer, clipWidth, clipHeight)) {
+                        frame = 1 - frame
+                        started.countDown()
+                    }
+                }
             }
         }.also { started.await() }
     }

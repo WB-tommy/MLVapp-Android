@@ -76,6 +76,11 @@ class PlayerViewModel @Inject constructor(
     private var stillPreviewJob: Job? = null
     private var stillPreviewGeneration = 0L
 
+    private val _stillRedrawRequests = MutableStateFlow(0)
+    /** Changes when a paused still that found the clip busy must be drawn again. */
+    val stillRedrawRequests: StateFlow<Int> = _stillRedrawRequests
+    private var stillRedrawPending = false // Main thread only.
+
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading
 
@@ -586,6 +591,17 @@ class PlayerViewModel @Inject constructor(
         scheduleSettledStillPreview()
     }
 
+    /** Requests one delayed redraw, however often it is called before that redraw. */
+    fun retrySettledStill() {
+        viewModelScope.launch {
+            if (stillRedrawPending) return@launch
+            stillRedrawPending = true
+            delay(STILL_REDRAW_DELAY_MS)
+            stillRedrawPending = false
+            _stillRedrawRequests.value++
+        }
+    }
+
     private fun cancelSettledStillPreview() {
         stillPreviewGeneration++
         stillPreviewJob?.cancel()
@@ -644,5 +660,6 @@ class PlayerViewModel @Inject constructor(
 
     private companion object {
         const val SETTLED_STILL_DELAY_MS = 250L
+        const val STILL_REDRAW_DELAY_MS = 50L
     }
 }
