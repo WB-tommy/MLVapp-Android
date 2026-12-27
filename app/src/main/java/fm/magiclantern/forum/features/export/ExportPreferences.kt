@@ -8,6 +8,7 @@ import javax.inject.Singleton
 
 private const val EXPORT_PREFS = "export_prefs"
 private const val KEY_OUTPUT_URI = "output_uri"
+private const val KEY_EXPORT_IN_PROGRESS = "export_in_progress"
 
 @Singleton
 class ExportPreferences @Inject constructor(
@@ -20,6 +21,13 @@ class ExportPreferences @Inject constructor(
 
     fun setLastOutputDirectory(uri: Uri) {
         prefs.edit().putString(KEY_OUTPUT_URI, uri.toString()).apply()
+    }
+
+    /** Still true at process start means the last export never reached a result. */
+    fun isExportInProgress(): Boolean = prefs.getBoolean(KEY_EXPORT_IN_PROGRESS, false)
+
+    fun setExportInProgress(inProgress: Boolean) {
+        prefs.edit().putBoolean(KEY_EXPORT_IN_PROGRESS, inProgress).apply()
     }
 
     fun clearOutputDirectory() {

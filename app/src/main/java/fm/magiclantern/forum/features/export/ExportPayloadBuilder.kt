@@ -49,6 +49,12 @@ object ExportPayloadBuilder {
         }
     }
 
+    /** External dark frames are preview-only, see [normalizedForExport]. */
+    fun usesExternalDarkFrame(
+        clipGuids: List<Long>,
+        gradingSnapshot: Map<Long, ClipGradingData>
+    ): Boolean = clipGuids.any { gradingSnapshot[it]?.rawCorrection?.darkFrameEnabled == 1 }
+
     /** Seed never-opened batch clips from metadata gathered with the thumbnail. */
     private fun ClipPreview.defaultRawCorrection() = RawCorrectionSettings(
         dualIso = if (dualIsoAutoEnabled) {

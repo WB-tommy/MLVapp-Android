@@ -82,7 +82,7 @@ class ExportService : Service() {
         activeAttempt?.let { attempt ->
             attempt.latestStartId = startId
             Log.w(TAG, "Ignoring export start while another export is still finishing.")
-            return START_REDELIVER_INTENT
+            return START_NOT_STICKY
         }
 
         @Suppress("DEPRECATION")
@@ -139,6 +139,7 @@ class ExportService : Service() {
 
         val attempt = ExportAttempt(startId)
         activeAttempt = attempt
+        ExportPreferences(this).setExportInProgress(true)
         val job = serviceScope.launch {
             val executor = createExportExecutor(
                 attempt = attempt,
@@ -193,7 +194,8 @@ class ExportService : Service() {
             }
         }
 
-        return START_REDELIVER_INTENT
+        // Never redeliver: a silent restart would write next to the half-finished files.
+        return START_NOT_STICKY
     }
 
     private fun createExportExecutor(
@@ -251,6 +253,7 @@ class ExportService : Service() {
         // Terminal means cleanup and foreground teardown are complete, so a retry is safe.
         stopForegroundCompat(detachNotification = true)
         activeAttempt = null
+        ExportPreferences(this).setExportInProgress(false)
 
         when (terminalStatus) {
             is ExportStatus.Completed -> {
