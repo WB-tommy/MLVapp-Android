@@ -352,6 +352,14 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillCorrectedRawBayer16(
     return kRawGpuDecodeHardFailure;
   }
 
+  // Scale with the levels the core just set for this frame, not the recorded
+  // ones: it lowers white to 99.3% to avoid pink grain in the highlights.
+  pthread_mutex_lock(&nativeClip->processing_mutex);
+  correctedInfo.black_level = nativeClip->processing->black_level;
+  correctedInfo.white_level =
+      static_cast<float>(nativeClip->processing->white_level);
+  pthread_mutex_unlock(&nativeClip->processing_mutex);
+
   const int correctedCfa = rawCfaToGpuEnum(correctedInfo.cfa_pattern);
   if (!std::isfinite(correctedInfo.black_level) ||
       !std::isfinite(correctedInfo.white_level) ||
@@ -503,7 +511,9 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillRawGpuPreviewState(
       static_cast<float>(processing->shadows_highlights.highlights);
   params[21] = static_cast<float>(processing->vibrance);
   params[22] = static_cast<float>(processing->saturation);
-  params[23] = static_cast<float>(processing->highest_green) / 65535.0f;
+  // Same value as highest_green, but not rounded down to an integer: the shader
+  // does not round either and would miss clipped green at negative exposure.
+  params[23] = std::min(params[3], 1.0f);
   params[24] = 0.5f / 65535.0f;
   params[25] = static_cast<float>(processing->colour_gamut);
 
