@@ -27,7 +27,7 @@ const char *const TAG = "fm.magiclantern.forum.jni";
 mlvObject_t *getMlvObject(
         JNIEnv *env,
         jintArray fds,
-        jstring fileName,
+        jstring fileName, jlong cacheSize,
         jint cores,
         bool useParallelMcrawDecoder,
         bool isFull);
@@ -36,7 +36,7 @@ JNIEXPORT jobject JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
         JNIEnv *env, jobject /* this */,
         jint fd,
-        jstring fileName,
+        jstring fileName, jlong cacheSize,
         jint cores,
         jboolean useParallelMcrawDecoder);
 
@@ -50,7 +50,7 @@ JNIEXPORT jobject JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
         JNIEnv *env, jobject /* this */,
         jintArray fds,
-        jstring fileName,
+        jstring fileName, jlong cacheSize,
         jint cores,
         jboolean useParallelMcrawDecoder);
 

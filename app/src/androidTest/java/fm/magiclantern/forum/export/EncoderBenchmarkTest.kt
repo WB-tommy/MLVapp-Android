@@ -227,6 +227,7 @@ class EncoderBenchmarkTest {
 
         try {
             NativeLib.exportHandler(
+                memSize = 512 * 1024 * 1024L, // 512MB
                 cpuCores = Runtime.getRuntime().availableProcessors(),
                 clipFds = intArrayOf(clipFd),
                 options = options,

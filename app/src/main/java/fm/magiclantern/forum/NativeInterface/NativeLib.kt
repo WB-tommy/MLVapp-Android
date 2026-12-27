@@ -12,6 +12,7 @@ object NativeLib {
     external fun openClipForPreview(
         fd: Int,
         clipPath: String,
+        memSize: Long,
         cpuCores: Int,
         useParallelMcrawDecoder: Boolean
     ): fm.magiclantern.forum.data.ClipPreviewData
@@ -24,6 +25,7 @@ object NativeLib {
     external fun openClip(
         fds: IntArray,
         clipPath: String,
+        memSize: Long,
         cpuCores: Int,
         useParallelMcrawDecoder: Boolean
     ): fm.magiclantern.forum.data.ClipMetaData
@@ -148,6 +150,7 @@ object NativeLib {
     )
 
     external fun exportHandler(
+        memSize: Long,
         cpuCores: Int,
         clipFds: IntArray,
         options: ExportOptions,
@@ -161,6 +164,7 @@ object NativeLib {
      * a queue of clips with the same codec settings.
      */
     external fun exportBatchHandler(
+        memSize: Long,
         cpuCores: Int,
         clips: Array<ClipExportData>,
         options: ExportOptions,

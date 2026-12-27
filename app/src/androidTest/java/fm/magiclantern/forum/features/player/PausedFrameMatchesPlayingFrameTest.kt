@@ -177,7 +177,7 @@ class PausedFrameMatchesPlayingFrameTest {
             height = clipHeight
         )
         val details = runBlocking {
-            ClipRepository(context, settings).loadClipAsDetails(preview, 4) {}.details!!
+            ClipRepository(context, settings).loadClipAsDetails(preview, 256L, 4) {}.details!!
         }
         val handle = details.nativeHandle
         applyGrading(handle, grading)

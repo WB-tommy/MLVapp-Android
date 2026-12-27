@@ -9,5 +9,6 @@ data class ExportRequest(
     val clips: List<ExportClipPayload>,
     val settings: ExportSettings,
     val outputDirectory: Uri,
+    val cacheSizeMiB: Long,
     val cpuCores: Int
 ) : Parcelable

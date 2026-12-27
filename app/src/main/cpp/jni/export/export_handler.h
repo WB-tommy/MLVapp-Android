@@ -14,7 +14,7 @@ extern "C" {
 
 JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
-    JNIEnv *env, jobject thiz, jint cores, jintArray clipFds,
+    JNIEnv *env, jobject thiz, jlong cacheSize, jint cores, jintArray clipFds,
     jobject exportOptions, jobject progressListener, jobject fileProvider);
 
 JNIEXPORT void JNICALL

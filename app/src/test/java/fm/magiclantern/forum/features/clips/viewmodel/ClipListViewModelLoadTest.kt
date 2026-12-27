@@ -257,7 +257,7 @@ class ClipListViewModelLoadTest {
 
         fun block(handle: Long) = CompletableDeferred<Unit>().also { gates[handle] = it }
 
-        override suspend fun prepareClipFile(uri: Uri, cpuCores: Int): PreparedClipFile {
+        override suspend fun prepareClipFile(uri: Uri, cacheSizeMiB: Long, cpuCores: Int): PreparedClipFile {
             val guid = filesToPrepare.removeFirst()
             val name = "clip$guid.MLV"
             return PreparedClipFile(
@@ -271,7 +271,7 @@ class ClipListViewModelLoadTest {
 
         override suspend fun downloadFocusPixelMap(fileName: String) = download.await()
 
-        override fun openNativeClip(preview: ClipPreview, cpuCores: Int): ClipMetaData? {
+        override fun openNativeClip(preview: ClipPreview, cacheSizeMiB: Long, cpuCores: Int): ClipMetaData? {
             val opened = handle(
                 preview.guid,
                 openCounts.computeIfAbsent(preview.guid) { AtomicLong() }.incrementAndGet()

@@ -26,6 +26,7 @@ class ExportExecutor(
     private val contentResolver: ContentResolver,
     private val filesDir: File,
     private val cacheDir: File,
+    private val cacheSizeMiB: Long,
     private val cpuCores: Int,
     private val exportSettings: ExportSettings,
     private val nativeExportEngine: NativeExportEngine = NativeLibExportEngine,
@@ -142,6 +143,7 @@ class ExportExecutor(
         try {
             val clipFds = openClipDescriptors(clip)
             nativeExportEngine.export(
+                memSize = cacheSizeMiB,
                 cpuCores = cpuCores,
                 clipFds = clipFds,
                 options = exportOptions,
@@ -205,6 +207,7 @@ class ExportExecutor(
         try {
             val clipFds = openClipDescriptors(clip)
             nativeExportEngine.export(
+                memSize = cacheSizeMiB,
                 cpuCores = cpuCores,
                 clipFds = clipFds,
                 options = exportOptions,

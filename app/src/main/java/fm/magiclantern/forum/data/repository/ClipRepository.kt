@@ -43,6 +43,7 @@ open class ClipRepository @Inject constructor(
 
     open suspend fun prepareClipFile(
         uri: Uri,
+        cacheSizeMiB: Long,
         cpuCores: Int
     ): PreparedClipFile? = withContext(Dispatchers.IO) {
         val fileName = resolveFileName(uri) ?: return@withContext null
@@ -73,6 +74,7 @@ open class ClipRepository @Inject constructor(
                 NativeLib.openClipForPreview(
                     fd,
                     fileName,
+                    cacheSizeMiB,
                     cpuCores,
                     settingsRepository.experimentalMcrawParallelDecoder.value
                 )
@@ -111,10 +113,11 @@ open class ClipRepository @Inject constructor(
      */
     suspend fun loadClipAsDetails(
         preview: ClipPreview,
+        cacheSizeMiB: Long,
         cpuCores: Int,
         onClipOpened: (Long) -> Unit
     ): ClipDetailsLoadResult = withContext(Dispatchers.IO) {
-        val nativeMetadata = openNativeClip(preview, cpuCores)
+        val nativeMetadata = openNativeClip(preview, cacheSizeMiB, cpuCores)
             ?: return@withContext ClipDetailsLoadResult(null, null)
         onClipOpened(nativeMetadata.nativeHandle)
         describeClip(preview, nativeMetadata)
@@ -123,6 +126,7 @@ open class ClipRepository @Inject constructor(
     // Open for tests, like describeClip: both need the native library.
     protected open fun openNativeClip(
         preview: ClipPreview,
+        cacheSizeMiB: Long,
         cpuCores: Int
     ): ClipMetaData? {
         val sortedUrisAndNames =
@@ -143,6 +147,7 @@ open class ClipRepository @Inject constructor(
         return NativeLib.openClip(
             fileDescriptors,
             primaryFileName,
+            cacheSizeMiB,
             cpuCores,
             settingsRepository.experimentalMcrawParallelDecoder.value
         )
