@@ -1557,7 +1557,7 @@ class MlvRenderer(
         }
         if (!gpuFailureLogged) {
             gpuFailureLogged = true
-            Log.e(tag, "Experimental RAW GPU preview disabled for this EGL context: $reason")
+            Log.e(tag, "RAW GPU preview disabled for this EGL context: $reason")
         }
     }
 
