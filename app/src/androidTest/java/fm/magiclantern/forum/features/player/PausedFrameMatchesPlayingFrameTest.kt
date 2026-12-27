@@ -29,6 +29,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /**
@@ -100,6 +102,27 @@ class PausedFrameMatchesPlayingFrameTest {
         }
     }
 
+    @Test
+    fun clipWiderThanAThirdOfTheTextureLimitStaysVisible() {
+        val limit = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, limit, 0)
+        val width = (limit[0] / 3 / 8 + 1) * 8
+        writeClip(intArrayOf(8000), width, 128)
+        for (gpu in listOf(true, false)) {
+            val (playing, paused) = playThenPause(512, 128, ColorGradingSettings(), gpu)
+            assertTrue("GPU=$gpu: paused frame is black", paused.pixel(256, 64).min() > 100)
+            assertSamePixel("GPU=$gpu", 256, playing, paused)
+        }
+    }
+
+    @Test
+    fun pausingWhileTheClipIsBusyKeepsThePicture() {
+        writeClip(intArrayOf(8000), 1024, 512)
+        val (playing, paused) = playThenPause(1024, 512, ColorGradingSettings(), busy = true)
+        assertTrue("paused frame is black", paused.pixel(256, 64).min() > 100)
+        assertSamePixel("busy", 256, playing, paused)
+    }
+
     private class Pixels(private val rgba: ByteBuffer, private val width: Int) {
         fun pixel(x: Int, y: Int) =
             IntArray(3) { rgba.get((y * width + x) * 4 + it).toInt() and 0xff }
@@ -118,9 +141,11 @@ class PausedFrameMatchesPlayingFrameTest {
     private fun playThenPause(
         viewWidth: Int,
         viewHeight: Int,
-        grading: ColorGradingSettings
+        grading: ColorGradingSettings,
+        gpu: Boolean = true,
+        busy: Boolean = false
     ): Pair<Pixels, Pixels> {
-        runBlocking { settings.setExperimentalRawGpuPreview(true) }
+        runBlocking { settings.setExperimentalRawGpuPreview(gpu) }
         val preview = ClipPreview(
             guid = 1L,
             displayName = clipFile.name,
@@ -143,7 +168,7 @@ class PausedFrameMatchesPlayingFrameTest {
             holder.completeProcessingReceiptRestore(handle, details.guid, false)
         }
         try {
-            waitUntil { player.isRawGpuReady(handle) }
+            waitUntil { player.activeClip.value != null && player.isRawGpuReady(handle) == gpu }
             makeSurface(viewWidth, viewHeight)
             val renderer = MlvRenderer(4, player)
             renderer.onSurfaceCreated(null, null)
@@ -157,7 +182,10 @@ class PausedFrameMatchesPlayingFrameTest {
                 player.setCurrentFrame(frame ?: 0)
             }
             waitUntil { player.settledStillPreview.value }
+            val otherCalls = if (busy) keepBusy(handle) else null
             val paused = draw(renderer, viewWidth, viewHeight)
+            otherCalls?.interrupt()
+            otherCalls?.join()
             return playing to paused
         } finally {
             instrumentation.runOnMainSync {
@@ -165,6 +193,18 @@ class PausedFrameMatchesPlayingFrameTest {
                 holder.clearActiveClip()
             }
         }
+    }
+
+    /** Decodes on another thread, so that the renderer finds the clip locked. */
+    private fun keepBusy(handle: Long): Thread {
+        val buffer = ByteBuffer.allocateDirect(clipWidth * clipHeight * 6)
+        val started = CountDownLatch(1)
+        return thread {
+            while (!Thread.currentThread().isInterrupted) {
+                NativeLib.fillFrame16(handle, 1, 1, buffer, clipWidth, clipHeight)
+                started.countDown()
+            }
+        }.also { started.await() }
     }
 
     private fun draw(renderer: MlvRenderer, width: Int, height: Int): Pixels {

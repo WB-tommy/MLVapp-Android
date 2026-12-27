@@ -208,9 +208,8 @@ void recordMcrawDecoderBenchmark(JniClipWrapper *wrapper,
 
 } // namespace
 
-// Fills a direct ByteBuffer with raw uint16_t RGB pixels (Split-Byte / GL_RG8 path).
-// The 16-bit value for each channel is stored as 2 bytes in little-endian order,
-// which maps directly to GL_RG8 (low byte = .r, high byte = .g) in the shader.
+// Fills a direct ByteBuffer with raw uint16_t RGB pixels, uploaded unchanged
+// into a GL_RGB16UI texture.
 // Java side must allocate: capacity = width * height * 3 * sizeof(uint16_t) = 6 bytes/px
 extern "C" JNIEXPORT jboolean JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillFrame16(
@@ -260,8 +259,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillFrame16(
   // Decode the frame into the wrapper's 16-bit RGB buffer
   getMlvProcessedFrame16(nativeClip, frameIndex, rgbBuf, cores);
 
-  // Zero-cost upload: raw uint16_t bytes are already in the correct layout
-  // for GL_RG8 (little-endian: low byte first, high byte second per texel).
   memcpy(dstBuf, rgbBuf, needed);
 
   return JNI_TRUE;

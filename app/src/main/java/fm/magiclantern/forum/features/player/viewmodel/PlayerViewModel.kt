@@ -125,7 +125,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun getOrAllocateFrameBuffer(width: Int, height: Int): java.nio.ByteBuffer? {
         if (width <= 0 || height <= 0) return null
-        // 2 bytes per channel: uint16_t (GL_RG8 split-byte path).
+        // 2 bytes per channel: uint16_t (GL_RGB16UI texture).
         // JNI writes width * height * 3 * sizeof(uint16_t) bytes.
         val needed = width * height * 3 * 2
         synchronized(bufferLock) {
