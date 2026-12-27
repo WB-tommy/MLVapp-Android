@@ -243,6 +243,9 @@ class AudioPlaybackController(
         return playbackBaseUs + elapsedUs
     }
 
+    /** Times the track has run dry. Each one leaves the sound that much later than before. */
+    val underrunCount: Int get() = audioTrack?.underrunCount ?: 0
+
     fun isRunning(): Boolean = streamingJob?.isActive == true
 
     /**

@@ -288,6 +288,8 @@ class PlaybackEngine(
         var anchorFrame = currentFrameProvider()
         var anchorNs = System.nanoTime()
         var lastFrame = anchorFrame
+        var underruns = -1 // -1: take a new baseline at the next check
+        var underrunCheckNs = anchorNs
         while (
             isPlaying &&
             dropFrameMode &&
@@ -316,6 +318,19 @@ class PlaybackEngine(
             if (frame != lastFrame) {
                 frameUpdater(frame)
                 lastFrame = frame
+
+                // Put late sound back on the picture. At most once a second, and the check
+                // after a re-seek only re-reads the count, so restarting cannot retrigger it.
+                if (liveCtx.hasAudio && System.nanoTime() - underrunCheckNs >= 1_000_000_000L) {
+                    underrunCheckNs = System.nanoTime()
+                    val count = audioController.underrunCount
+                    underruns = if (underruns >= 0 && count > underruns) {
+                        seekInternal(frame)
+                        -1
+                    } else {
+                        count
+                    }
+                }
             }
             // No syncPosition() here — audio streams continuously from the seekToUs() position.
             if (frame >= liveCtx.lastPlayableFrame) break
