@@ -6,7 +6,6 @@ import fm.magiclantern.forum.features.export.model.ExportRequest
 object ExportRequestBuilder {
     fun build(
         draft: ExportDraft,
-        cacheSizeMiB: Long,
         cpuCores: Int
     ): ExportRequest? {
         val outputDirectory = draft.outputDirectory ?: return null
@@ -22,7 +21,6 @@ object ExportRequestBuilder {
             clips = clips,
             settings = draft.settings,
             outputDirectory = outputDirectory,
-            cacheSizeMiB = cacheSizeMiB,
             cpuCores = cpuCores
         )
     }

@@ -8,7 +8,6 @@ interface NativeExportEngine {
     fun prepare() = Unit
 
     fun export(
-        memSize: Long,
         cpuCores: Int,
         clipFds: IntArray,
         options: ExportOptions,
@@ -25,7 +24,6 @@ object NativeLibExportEngine : NativeExportEngine {
     }
 
     override fun export(
-        memSize: Long,
         cpuCores: Int,
         clipFds: IntArray,
         options: ExportOptions,
@@ -33,7 +31,6 @@ object NativeLibExportEngine : NativeExportEngine {
         fileProvider: ExportFdProvider?
     ) {
         NativeLib.exportHandler(
-            memSize = memSize,
             cpuCores = cpuCores,
             clipFds = clipFds,
             options = options,

@@ -71,7 +71,7 @@ namespace {
 } // namespace
 
 mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
-                          jlong /* cacheSize */, jint cores,
+                          jint cores,
                           bool useParallelMcrawDecoder, bool isFull) {
     int mlvErr = MLV_ERR_NONE;
     char mlvErrMsg[256] = {0};
@@ -157,7 +157,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_probeMlvGuid(
 
 JNIEXPORT jobject JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
-        JNIEnv *env, jobject /* this */, jint fd, jstring fileName, jlong cacheSize,
+        JNIEnv *env, jobject /* this */, jint fd, jstring fileName,
         jint cores, jboolean useParallelMcrawDecoder) {
 
     if (!EnsureJniCacheInitialized(env)) {
@@ -198,7 +198,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
     jint originalBlackLevel = 4096;
     jint originalWhiteLevel = 65013;
 
-    nativeClip = getMlvObject(env, fdArray, fileName, cacheSize, cores,
+    nativeClip = getMlvObject(env, fdArray, fileName, cores,
                              useParallelMcrawDecoder == JNI_TRUE, false);
     if (!nativeClip) {
         LOGE(kJniTag, "Failed to open clip for preview");
@@ -358,7 +358,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClipForPreview(
 JNIEXPORT jobject JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
         JNIEnv *env, jobject /* this */, jintArray fds, jstring fileName,
-        jlong cacheSize, jint cores, jboolean useParallelMcrawDecoder) {
+        jint cores, jboolean useParallelMcrawDecoder) {
 
     if (!EnsureJniCacheInitialized(env)) {
         __android_log_print(ANDROID_LOG_ERROR, kJniTag,
@@ -372,7 +372,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
     JniClipWrapper *wrapper = nullptr;
     jobject metadata = nullptr;
 
-    nativeClip = getMlvObject(env, fds, fileName, cacheSize, cores,
+    nativeClip = getMlvObject(env, fds, fileName, cores,
                              useParallelMcrawDecoder == JNI_TRUE, true);
     if (!nativeClip) {
         __android_log_print(ANDROID_LOG_ERROR, kJniTag, "Failed to open clip");

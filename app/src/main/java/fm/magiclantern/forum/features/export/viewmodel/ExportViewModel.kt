@@ -55,7 +55,6 @@ import kotlinx.coroutines.launch
 class ExportViewModel(
     private val clipListViewModel: ClipListViewModel,
     private val gradingViewModel: GradingViewModel,
-    private val cacheSizeMiB: Long,
     private val cpuCores: Int,
     private val exportPreferences: ExportPreferences
 ) : ViewModel() {
@@ -341,7 +340,6 @@ class ExportViewModel(
 
         val request = ExportRequestBuilder.build(
             draft = readyDraft,
-            cacheSizeMiB = cacheSizeMiB,
             cpuCores = cpuCores
         )
         if (request == null) {

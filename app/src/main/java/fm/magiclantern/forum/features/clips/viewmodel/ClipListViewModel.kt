@@ -38,7 +38,6 @@ class ClipListViewModel @Inject constructor(
 ) : ViewModel() {
 
     // System info - injected via Hilt module
-    private var cacheSizeMiB: Long = 4096L
     private var cpuCores: Int = 4
 
     private val _uiState = MutableStateFlow(ClipListUiState())
@@ -57,10 +56,9 @@ class ClipListViewModel @Inject constructor(
     private val pendingChunksByStem = mutableMapOf<String, List<PreparedClipFile>>()
 
     /**
-     * Set system info (memory/cores) - called from MainActivity or NavController
+     * Set system info (cores) - called from MainActivity or NavController
      */
-    fun setSystemInfo(cacheSizeMiB: Long, cores: Int) {
-        this.cacheSizeMiB = cacheSizeMiB
+    fun setSystemInfo(cores: Int) {
         cpuCores = cores
     }
 
@@ -77,7 +75,7 @@ class ClipListViewModel @Inject constructor(
             var activeClipReloadGuid: Long? = null
             for (uri in uris) {
                 val preparedFile = runCatching {
-                    repository.prepareClipFile(uri, cacheSizeMiB, cpuCores)
+                    repository.prepareClipFile(uri, cpuCores)
                 }.getOrNull()
 
                 if (preparedFile != null) {
@@ -190,7 +188,7 @@ class ClipListViewModel @Inject constructor(
 
     private suspend fun loadClipDetails(preview: ClipPreview) =
         activeClipHolder.loadClip { onOpened ->
-            repository.loadClipAsDetails(preview, cacheSizeMiB, cpuCores, onOpened)
+            repository.loadClipAsDetails(preview, cpuCores, onOpened)
         }
 
     private fun reloadActiveClipIfUrisChanged(clipGuid: Long) {

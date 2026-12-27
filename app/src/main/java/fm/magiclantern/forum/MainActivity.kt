@@ -33,7 +33,6 @@ class MainActivity : ComponentActivity() {
         }
 
         NativeLib.setBaseDir(this.filesDir.absolutePath)
-        val systemInfo = systemInfoProvider.runtimeInfo
 
         setContent {
             MLVappTheme {
@@ -44,8 +43,7 @@ class MainActivity : ComponentActivity() {
                     val windowSizeClass = calculateWindowSizeClass(this)
                     NavController(
                         windowSizeClass = windowSizeClass,
-                        cacheSizeMiB = systemInfo.frameCacheSizeMiB,
-                        cpuCores = systemInfo.cpuCores
+                        cpuCores = systemInfoProvider.cpuCores
                     )
                 }
             }

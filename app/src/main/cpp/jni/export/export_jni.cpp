@@ -439,7 +439,7 @@ static int acquire_audio_fd(void *, const char *relative_name) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
-    JNIEnv *env, jobject /* thiz */, jlong cacheSize, jint cores,
+    JNIEnv *env, jobject /* thiz */, jint cores,
     jintArray clipFds, jobject exportOptions, jobject progressListener,
     jobject fileProvider) {
   env->GetJavaVM(&g_vm);
@@ -471,7 +471,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
 
   jstring jFileName = env->NewStringUTF(options.source_file_name.c_str());
   mlvObject_t *video =
-      getMlvObject(env, clipFds, jFileName, cacheSize, cores,
+      getMlvObject(env, clipFds, jFileName, cores,
                    /*useParallelMcrawDecoder=*/true, /*isFull=*/true);
   env->DeleteLocalRef(jFileName);
   if (!video) {
@@ -591,7 +591,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
 // Batch export handler - processes multiple clips with shared encoder context
 extern "C" JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportBatchHandler(
-    JNIEnv *env, jobject /* thiz */, jlong cacheSize, jint cores,
+    JNIEnv *env, jobject /* thiz */, jint cores,
     jobjectArray clipDataArray, jobject exportOptions, jobject progressListener,
     jobject fileProvider) {
 
@@ -683,7 +683,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportBatchHandler(
 
     // Open clip
     mlvObject_t *video =
-        getMlvObject(env, clipFds, fileName, cacheSize, cores,
+        getMlvObject(env, clipFds, fileName, cores,
                      /*useParallelMcrawDecoder=*/true, /*isFull=*/true);
 
     if (video) {

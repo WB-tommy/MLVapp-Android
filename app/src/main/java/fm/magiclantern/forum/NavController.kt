@@ -41,7 +41,6 @@ private const val ROUTE_ONBOARDING = "onboarding"
 @Composable
 fun NavController(
     windowSizeClass: WindowSizeClass,
-    cacheSizeMiB: Long,
     cpuCores: Int
 ) {
     val navController = rememberNavController()
@@ -59,9 +58,9 @@ fun NavController(
     val playerViewModel: PlayerViewModel = hiltViewModel()
     val gradingViewModel: GradingViewModel = hiltViewModel()
 
-    // Set system info (memory/cores) for clip loading
-    LaunchedEffect(cacheSizeMiB, cpuCores) {
-        clipListViewModel.setSystemInfo(cacheSizeMiB, cpuCores)
+    // Set system info (cores) for clip loading
+    LaunchedEffect(cpuCores) {
+        clipListViewModel.setSystemInfo(cpuCores)
     }
 
     // ExportPreferences - create locally since it needs to be passed to factory
@@ -72,14 +71,12 @@ fun NavController(
         factory = remember(
             clipListViewModel,
             gradingViewModel,
-            cacheSizeMiB,
             cpuCores,
             exportPreferences
         ) {
             ExportViewModelFactory(
                 clipListViewModel = clipListViewModel,
                 gradingViewModel = gradingViewModel,
-                cacheSizeMiB = cacheSizeMiB,
                 cpuCores = cpuCores,
                 exportPreferences = exportPreferences
             )

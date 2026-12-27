@@ -108,8 +108,6 @@ class ExportService : Service() {
             ?: safeIntent.getParcelableExtra(EXTRA_EXPORT_SETTINGS)
             ?: ExportSettings()
 
-        val requestCacheSizeMiB = (exportRequest?.cacheSizeMiB
-            ?: safeIntent.getLongExtra(EXTRA_CACHE_SIZE_MIB, 0L)).coerceAtLeast(0L)
         val requestCpuCores = (exportRequest?.cpuCores
             ?: safeIntent.getIntExtra(EXTRA_CPU_CORES, 1)).coerceAtLeast(1)
 
@@ -142,7 +140,6 @@ class ExportService : Service() {
         val job = serviceScope.launch {
             val executor = createExportExecutor(
                 attempt = attempt,
-                cacheSizeMiB = requestCacheSizeMiB,
                 cpuCores = requestCpuCores,
                 settings = requestSettings
             )
@@ -198,7 +195,6 @@ class ExportService : Service() {
 
     private fun createExportExecutor(
         attempt: ExportAttempt,
-        cacheSizeMiB: Long,
         cpuCores: Int,
         settings: ExportSettings
     ): ExportExecutor {
@@ -207,7 +203,6 @@ class ExportService : Service() {
             contentResolver = contentResolver,
             filesDir = filesDir,
             cacheDir = cacheDir,
-            cacheSizeMiB = cacheSizeMiB,
             cpuCores = cpuCores,
             exportSettings = settings,
             nativeExportEngine = nativeExportEngine,
@@ -447,7 +442,6 @@ class ExportService : Service() {
 
         const val EXTRA_EXPORT_CLIPS = "export_clips"
         const val EXTRA_OUTPUT_DIRECTORY_URI = "output_directory_uri"
-        const val EXTRA_CACHE_SIZE_MIB = "cache_size_mib"
         const val EXTRA_CPU_CORES = "cpu_cores"
         const val EXTRA_EXPORT_SETTINGS = "export_settings"
         const val EXTRA_EXPORT_REQUEST = "export_request"
