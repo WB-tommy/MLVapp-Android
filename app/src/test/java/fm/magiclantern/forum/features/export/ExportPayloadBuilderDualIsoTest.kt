@@ -104,6 +104,23 @@ class ExportPayloadBuilderDualIsoTest {
     }
 
     @Test
+    fun `focus pixel choice is kept and only never opened clips are detected`() {
+        fun export(grading: Map<Long, ClipGradingData>) = ExportPayloadBuilder.build(
+            clips = listOf(clip(guid = 15L)),
+            gradingSnapshot = grading
+        ).single().rawCorrection
+
+        for (mode in 0..2) {
+            val chosen = RawCorrectionSettings(enabled = mode != 1, focusPixels = mode)
+            val raw = export(mapOf(15L to ClipGradingData(rawCorrection = chosen)))
+            assertEquals(mode, raw.focusPixels)
+            assertEquals(chosen.enabled, raw.enabled)
+        }
+        assertEquals(-1, export(emptyMap()).focusPixels)
+        assertTrue(export(emptyMap()).enabled)
+    }
+
+    @Test
     fun `external dark frame is not advertised to fresh export handle`() {
         val grading = ClipGradingData(
             rawCorrection = RawCorrectionSettings(

@@ -181,8 +181,11 @@ void apply_raw_correction(mlvObject_t *video,
   llrpSetVerticalStripeMode(video, opts.vertical_stripes);
 
   // Focus pixels
-  llrpSetFocusPixelMode(video, opts.focus_pixels);
-  if (opts.focus_pixels > 0) {
+  const int focus_pixels = opts.focus_pixels < 0
+                               ? llrpDetectFocusDotFixMode(video)
+                               : opts.focus_pixels;
+  llrpSetFocusPixelMode(video, focus_pixels);
+  if (focus_pixels > 0) {
     llrpSetFocusPixelInterpolationMethod(video, opts.fpi_method);
   }
 

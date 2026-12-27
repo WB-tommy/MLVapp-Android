@@ -57,6 +57,7 @@ object ExportPayloadBuilder {
 
     /** Seed never-opened batch clips from metadata gathered with the thumbnail. */
     private fun ClipPreview.defaultRawCorrection() = RawCorrectionSettings(
+        focusPixels = -1, // No user choice yet: native export detects the mode, as desktop does.
         dualIso = if (dualIsoAutoEnabled) {
             DualIsoSettingsContract.MODE_HQ
         } else {

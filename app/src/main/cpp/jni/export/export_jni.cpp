@@ -491,19 +491,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
 
   setMlvProcessing(video, video->processing);
   disableMlvCaching(video);
-  const int focusMode = llrpDetectFocusDotFixMode(video);
-  if (focusMode != 0) {
-    // Sync the options struct so it isn't overridden by apply_raw_correction
-    options.raw_correction.focus_pixels = focusMode;
-    options.raw_correction.enabled = true;
-
-    llrpSetFixRawMode(video, 1);
-    llrpSetFocusPixelMode(video, focusMode);
-    llrpResetFpmStatus(video);
-    llrpResetBpmStatus(video);
-    resetMlvCache(video);
-    resetMlvCachedFrame(video);
-  }
 
   export_fd_provider_t provider = {};
   if (g_file_provider) {
@@ -689,19 +676,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportBatchHandler(
     if (video) {
       setMlvProcessing(video, video->processing);
       disableMlvCaching(video);
-      const int focusMode = llrpDetectFocusDotFixMode(video);
-      if (focusMode != 0) {
-        // Sync the per-clip options struct so it isn't overridden by apply_raw_correction
-        clipOptions.raw_correction.focus_pixels = focusMode;
-        clipOptions.raw_correction.enabled = true;
-
-        llrpSetFixRawMode(video, 1);
-        llrpSetFocusPixelMode(video, focusMode);
-        llrpResetFpmStatus(video);
-        llrpResetBpmStatus(video);
-        resetMlvCache(video);
-        resetMlvCachedFrame(video);
-      }
 
       export_fd_provider_t provider = {};
       if (g_file_provider) {

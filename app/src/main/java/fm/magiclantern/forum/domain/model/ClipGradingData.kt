@@ -131,7 +131,7 @@ fun FloatArray?.resolvedDualIsoValues(): ResolvedDualIsoValues? {
 data class RawCorrectionSettings(
     val enabled: Boolean = true,              // rawFixesEnabled
     val verticalStripes: Int = 0,             // 0=Off, 1=Normal, 2=Force
-    val focusPixels: Int = 0,                 // 0=Off, 1=On, 2=CropRec
+    val focusPixels: Int = 0,                 // 0=Off, 1=On, 2=CropRec; export only: -1=Detect
     val fpiMethod: Int = 0,                   // Focus pixel interpolation method
     val badPixels: Int = 0,                   // 0=Off, 1=Auto, 2=Force, 3=Map
     val bpsMethod: Int = 0,                   // Bad pixel search method
