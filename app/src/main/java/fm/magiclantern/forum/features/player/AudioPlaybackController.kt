@@ -37,8 +37,7 @@ import kotlin.math.min
  * Use [seekToUs] for any actual repositioning; it stops, flushes, and restarts the stream.
  */
 class AudioPlaybackController(
-    private val scope: CoroutineScope,
-    private val onPlaybackCompleted: () -> Unit = {}
+    private val scope: CoroutineScope
 ) {
     private val tag = "AudioController"
 
@@ -154,11 +153,6 @@ class AudioPlaybackController(
 
                 // Advance offset atomically. Only move forward — never jump backward.
                 nextReadOffset.compareAndSet(currentOffset, currentOffset + read)
-            }
-
-            if (isActive) {
-                waitForTrackDrain()
-                onPlaybackCompleted()
             }
         }
     }
@@ -334,14 +328,5 @@ class AudioPlaybackController(
 
         nextReadOffset.set(0L)
         playbackBaseUs = 0L
-    }
-
-    private suspend fun waitForTrackDrain() {
-        val track = audioTrack ?: return
-        var idleCount = 0
-        while (scope.isActive && track.playState == AudioTrack.PLAYSTATE_PLAYING && idleCount < 100) {
-            delay(20)
-            idleCount++
-        }
     }
 }

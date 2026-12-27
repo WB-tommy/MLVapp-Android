@@ -47,9 +47,8 @@ class PlaybackEngine(
 ) {
     private val tag = "PlaybackEngine"
 
-    private val audioController = AudioPlaybackController(scope) {
-        handlePlaybackStop(cancelJob = true)
-    }
+    // Video is the clock: sound that ends early must not stop the picture
+    private val audioController = AudioPlaybackController(scope)
 
     private var context: PlaybackContext? = null
     private var dropFrameMode: Boolean = true
@@ -339,14 +338,11 @@ class PlaybackEngine(
         playbackJob = null
     }
 
-    private fun handlePlaybackStop(cancelJob: Boolean = false) {
+    private fun handlePlaybackStop() {
         val wasPlaying = isPlaying
         isPlaying = false
-        if (cancelJob) {
-            stopPlaybackJob()
-        }
         audioController.pause()
-        if (wasPlaying || cancelJob) {
+        if (wasPlaying) {
             onPlaybackStopped()
         }
     }
