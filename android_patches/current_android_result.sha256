@@ -26,7 +26,7 @@ c564b0c38a10153ef48be3a63f8060cdbab41e1a197d30440498d507699341ee  app/src/main/c
 94c9265c54aead8cfcb2a5303c5a5166b278bee41860a68f00f73ee798abf904  app/src/main/cpp/src/debayer/sleefsseavx.c
 7f587cb1221885e11e7be1b1375bad836fe65071721f888316dc00e0363023ba  app/src/main/cpp/src/debayer/wb_conversion.c
 2f68edd4af207d02f42d7cbd279e643dfaa677ca2261acb514e22576beca5261  app/src/main/cpp/src/debayer/wb_conversion.h
-192a5b28a37e4570c1d768ad179eaa4d17eb64b7fc921194afecb04df393abd7  app/src/main/cpp/src/dng/dng.c
+ff7b43bc05ab0bb7e3010ced25dc2e383a636a7e1b6cd3282a6d917a08bcdc62  app/src/main/cpp/src/dng/dng.c
 60274e5978904154b32b87986690e70355cce2e571bb57be230da5dfb2550292  app/src/main/cpp/src/dng/dng.h
 a84704b5e65ed53d626c8592830d28fb9b5d3010af1f95d45ce04ab3dc04d740  app/src/main/cpp/src/dng/dng_tag_codes.h
 e8c3b5a160192d83bdd6a42dc62db8319bf3ec352ed1aa976b2f8f67eada06d0  app/src/main/cpp/src/dng/dng_tag_types.h
@@ -93,7 +93,7 @@ a443c7f6477fa15aa9f2f4d0fa42f50f7357528dc022489c8b6e346631218933  app/src/main/c
 34639e1691e49c365db2ae275bd25fc7d2eacdfabb2498a5d761d65d9f04f6d9  app/src/main/cpp/src/mlv/liblj92/lj92.c
 69fac7d7e767ed01a7c90e894588b55c2b835752581063a695eb1c94e2a3d324  app/src/main/cpp/src/mlv/liblj92/lj92.h
 0a7e295667d89e56ced4551b91cdec7777fe62638f62a9771d0f46c083eab59d  app/src/main/cpp/src/mlv/llrawproc/chroma_smooth.c
-9c1a5d43bdc4079cbfb014e17c8d965269780ab562bf3ccaa76703e66dd2f877  app/src/main/cpp/src/mlv/llrawproc/darkframe.c
+7b3ded2ff535806529a668181a6975bc08af125f99b339ae55cc2da697329090  app/src/main/cpp/src/mlv/llrawproc/darkframe.c
 59bf786ad0c8634b186d8401559032713527ec96e5320fd2e14fc8bb57de24b1  app/src/main/cpp/src/mlv/llrawproc/darkframe.h
 9e278686d6ee0fe913746a73d79bc821e0f07dfaad4354de3bfd348066d06c0e  app/src/main/cpp/src/mlv/llrawproc/dualiso.c
 84d0b76d6abb130e1f88309986ce2004b65ed31fe821b435ee3686a2dfd07386  app/src/main/cpp/src/mlv/llrawproc/dualiso.h
@@ -122,13 +122,13 @@ c20090c475129088289150f596a7d05958ba0d335299146a70fede6cf151459d  app/src/main/c
 b325a95dfe43e6119a074e594b8be12cfa4ec5f40a123dd54ce77339b4074464  app/src/main/cpp/src/mlv/mcraw/RawData_Legacy.cpp
 298581a04a36c0165da4b0aade235c23088cb2faa58651d720ea2f3706ed0b0d  app/src/main/cpp/src/mlv/mcraw/cJSON.c
 25b0145150d500498e4d209cec69c18c42cf818bffcc54690be3b895a2a16dee  app/src/main/cpp/src/mlv/mcraw/cJSON.h
-13b11a5f2260b26552b6aad4822157060447a2ce69aa2fe8ed7fcdd30cec1aa6  app/src/main/cpp/src/mlv/mcraw/mcraw.c
+26d8a479b9a47e339ba8c318a19b6549d0a5569d9f382a1c5fb02ae0d7065900  app/src/main/cpp/src/mlv/mcraw/mcraw.c
 923608aa4867d24ad47cf61c23ef578cf17dcc0bb449fe7e7947651d93af8be3  app/src/main/cpp/src/mlv/mcraw/mcraw.h
 6d604efe28a24d714ae2257c32b54c63badb5dda7f4e0f385e6af34245dfd056  app/src/main/cpp/src/mlv/mlv.h
 8df00390760e57c1215ccc5fb760d30555afee3f2c907f48e0049936f0c3e4c3  app/src/main/cpp/src/mlv/mlv_object.h
 71701a10631d82c9491972991c69ee61165c0f0245c6580c6774e70ad0ad948c  app/src/main/cpp/src/mlv/raw.h
-d832d0e364d5770d81bad3e5a35ce42cc481497aad1fa61a71c9f1ace05be52e  app/src/main/cpp/src/mlv/video_mlv.c
-df935d2516488adc6a707f765c136d873c9c47b672609781f6849f7b51dd7afd  app/src/main/cpp/src/mlv/video_mlv.h
+6e59d0b76cd6ed6801070e42060d06eb803c2d4301ab55db09ef9e467dbc6aa6  app/src/main/cpp/src/mlv/video_mlv.c
+92dbd5609a982dce9a399f59effcc57149b5b3dd5d25c6539dc74ddf3764d8c6  app/src/main/cpp/src/mlv/video_mlv.h
 75232dce4c6a5aae729a03e37a9f1e80f188de61282a499674ae771ba6436141  app/src/main/cpp/src/mlv/video_mlv_misc.c
 5968794d3a0a9b441f0cb7ff260c80271e6d9c04878ca00012acf8794f5da2d4  app/src/main/cpp/src/mlv_include.h
 6594ba4429318984b1b0902bfbf7ebb12c6c8dcb779f526fc55324b3304c7e39  app/src/main/cpp/src/processing/blur_threaded.c

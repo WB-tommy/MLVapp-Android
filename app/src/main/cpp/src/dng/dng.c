@@ -1231,8 +1231,8 @@ int saveDngFrameFd(mlvObject_t * mlv_data, dngObject_t * dng_data, uint32_t fram
         return 1;
     }
 
-    fclose(dngf);
-    return 0;
+    /* buffered data is written here, so a full disk may only show up now */
+    return fclose(dngf) != 0;
 }
 
 /* free all buffers used for DNG creation */
