@@ -50,7 +50,7 @@ class PlayerViewModel @Inject constructor(
         val handle: Long,
         val processingVersion: Long
     )
-    private data class RawGpuCachePolicy(
+    private data class RawGpuPolicy(
         val details: ClipDetails?,
         val gpuEnabled: Boolean,
         val failure: RawGpuFailureKey?,
@@ -75,6 +75,11 @@ class PlayerViewModel @Inject constructor(
     val settledStillPreview: StateFlow<Boolean> = _settledStillPreview
     private var stillPreviewJob: Job? = null
     private var stillPreviewGeneration = 0L
+
+    private val _stillRedrawRequests = MutableStateFlow(0)
+    /** Changes when a paused still that found the clip busy must be drawn again. */
+    val stillRedrawRequests: StateFlow<Int> = _stillRedrawRequests
+    private var stillRedrawPending = false // Main thread only.
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading
@@ -125,7 +130,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun getOrAllocateFrameBuffer(width: Int, height: Int): java.nio.ByteBuffer? {
         if (width <= 0 || height <= 0) return null
-        // 2 bytes per channel: uint16_t (GL_RG8 split-byte path).
+        // 2 bytes per channel: uint16_t (GL_RGB16UI texture).
         // JNI writes width * height * 3 * sizeof(uint16_t) bytes.
         val needed = width * height * 3 * 2
         synchronized(bufferLock) {
@@ -230,7 +235,7 @@ class PlayerViewModel @Inject constructor(
                 cpuProcessingPreviewRequirement,
                 nativeCpuFallbackForCurrentVersion
             ) { details, gpuEnabled, failure, requirement, nativeCpuFallback ->
-                RawGpuCachePolicy(
+                RawGpuPolicy(
                     details,
                     gpuEnabled,
                     failure,
@@ -252,35 +257,22 @@ class PlayerViewModel @Inject constructor(
                         failure.handle == details.nativeHandle
                     val requiresCpu = gpuEnabled &&
                         (policy.requirement.required || nativeCpuFallbackMatches)
-                    rawGpuReady.value = null
-                    // Background RGB caching also runs llrawproc while sharing
-                    // per-frame RAW metadata and correction state. Disable it for
-                    // corrected-Bayer playback, then restore it for a disabled,
-                    // hard-failed, or full-CPU processing path.
-                    val configured = NativeLib.setRawGpuPreviewCaching(
-                        details.nativeHandle,
-                        !gpuEnabled || failureMatches || requiresCpu
-                    )
-                    if (!configured) {
-                        Log.w(tag, "Could not configure RAW GPU preview cache mode")
+                    rawGpuReady.value = if (
+                        gpuEnabled && !failureMatches && !requiresCpu
+                    ) {
+                        RawGpuReadyKey(
+                            details.nativeHandle,
+                            policy.requirement.revision
+                        )
                     } else {
-                        rawGpuReady.value = if (
-                            gpuEnabled && !failureMatches && !requiresCpu
-                        ) {
-                            RawGpuReadyKey(
-                                details.nativeHandle,
-                                policy.requirement.revision
-                            )
-                        } else {
-                            null
-                        }
-                        // A native-only fallback is reported by the renderer
-                        // after its same-frame CPU draw. Do not bump its version
-                        // while active; the completed exit transition still gets
-                        // the normal post-cache redraw below.
-                        if (!nativeCpuFallbackMatches) {
-                            activeClipHolder.notifyProcessingChanged()
-                        }
+                        null
+                    }
+                    // A native-only fallback is reported by the renderer
+                    // after its same-frame CPU draw. Do not bump its version
+                    // while active; the completed exit transition still gets
+                    // the normal redraw below.
+                    if (!nativeCpuFallbackMatches) {
+                        activeClipHolder.notifyProcessingChanged()
                     }
                 } else {
                     rawGpuReady.value = null
@@ -385,6 +377,8 @@ class PlayerViewModel @Inject constructor(
 
     private fun onClipDeactivated() {
         playbackEngine.stop()
+        // Drops the closed clip's handle and releases its audio track.
+        playbackEngine.updateContext(null)
         lastPresentedFrame.value = null
         _currentFrame.value = 0
         _isPlaying.value = false
@@ -597,6 +591,17 @@ class PlayerViewModel @Inject constructor(
         scheduleSettledStillPreview()
     }
 
+    /** Requests one delayed redraw, however often it is called before that redraw. */
+    fun retrySettledStill() {
+        viewModelScope.launch {
+            if (stillRedrawPending) return@launch
+            stillRedrawPending = true
+            delay(STILL_REDRAW_DELAY_MS)
+            stillRedrawPending = false
+            _stillRedrawRequests.value++
+        }
+    }
+
     private fun cancelSettledStillPreview() {
         stillPreviewGeneration++
         stillPreviewJob?.cancel()
@@ -655,5 +660,6 @@ class PlayerViewModel @Inject constructor(
 
     private companion object {
         const val SETTLED_STILL_DELAY_MS = 250L
+        const val STILL_REDRAW_DELAY_MS = 50L
     }
 }

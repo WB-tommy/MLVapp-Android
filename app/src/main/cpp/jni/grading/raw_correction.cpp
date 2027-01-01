@@ -18,17 +18,6 @@ extern "C" {
 
 const char *RAW_TAG = "RawCorrection";
 
-/**
- * Helper to safely get mlvObject_t from handle
- */
-static mlvObject_t *getMlvObjectFromHandle(jlong handle) {
-    if (handle == 0) {
-        return nullptr;
-    }
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    return wrapper ? wrapper->mlv_object : nullptr;
-}
-
 static JniClipWrapper *getWrapperFromHandle(jlong handle) {
     return handle == 0 ? nullptr : reinterpret_cast<JniClipWrapper *>(handle);
 }
@@ -100,7 +89,8 @@ static int availableDarkFrameMode(mlvObject_t *video, int requestedMode) {
 
 template <typename Update>
 static void updateProcessing(jlong handle, const char *action, Update update) {
-    mlvObject_t *video = getMlvObjectFromHandle(handle);
+    const ClipReadLock guard(handle);
+    mlvObject_t *video = guard.clip;
     if (!video || !video->processing) {
         LOGE(RAW_TAG, "%s: Invalid MLV object or processing", action);
         return;
@@ -766,7 +756,14 @@ Java_fm_magiclantern_forum_nativeInterface_RawCorrectionNative_pickWhiteBalance(
         JNIEnv *env, jobject /* this */, jlong handle, jint frameIndex,
         jint posX, jint posY, jint mode) {
     JniClipWrapper *wrapper = getWrapperFromHandle(handle);
-    mlvObject_t *video = wrapper ? wrapper->mlv_object : nullptr;
+    if (!wrapper) {
+        LOGE(RAW_TAG, "pickWhiteBalance: Invalid wrapper");
+        return nullptr;
+    }
+    // The picker temporarily changes WB matrices while searching. Serialize
+    // it with rendering and reuse the clip's RGB16 work buffer.
+    std::unique_lock<std::mutex> renderLock(wrapper->render_mutex);
+    mlvObject_t *video = wrapper->mlv_object;
     if (!video || !video->processing || !wrapper->processing_buffer_16bit) {
         LOGE(RAW_TAG, "pickWhiteBalance: Invalid clip or processing buffer");
         return nullptr;
@@ -783,20 +780,16 @@ Java_fm_magiclantern_forum_nativeInterface_RawCorrectionNative_pickWhiteBalance(
 
     int temperature = 0;
     int tint = 0;
-    {
-        // The picker temporarily changes WB matrices while searching. Serialize
-        // it with rendering and reuse the clip's RGB16 work buffer.
-        std::lock_guard<std::mutex> renderLock(wrapper->render_mutex);
-        getMlvRawFrameDebayered(
-                video, static_cast<uint64_t>(frameIndex),
-                wrapper->processing_buffer_16bit);
-        pthread_mutex_lock(&video->processing_mutex);
-        processingFindWhiteBalance(
-                video->processing, width, height,
-                wrapper->processing_buffer_16bit, posX, posY,
-                &temperature, &tint, mode == 1 ? 1 : 0);
-        pthread_mutex_unlock(&video->processing_mutex);
-    }
+    getMlvRawFrameDebayered(
+            video, static_cast<uint64_t>(frameIndex),
+            wrapper->processing_buffer_16bit);
+    pthread_mutex_lock(&video->processing_mutex);
+    processingFindWhiteBalance(
+            video->processing, width, height,
+            wrapper->processing_buffer_16bit, posX, posY,
+            &temperature, &tint, mode == 1 ? 1 : 0);
+    pthread_mutex_unlock(&video->processing_mutex);
+    renderLock.unlock();
 
     jintArray result = env->NewIntArray(2);
     if (result == nullptr) return nullptr;
@@ -829,16 +822,19 @@ Java_fm_magiclantern_forum_nativeInterface_RawCorrectionNative_applyProcessingSe
         jstring transferFunction, jint gamut, jint camMatrixUsed,
         jboolean exrMode, jboolean agx) {
     JniClipWrapper *wrapper = getWrapperFromHandle(handle);
-    mlvObject_t *video = wrapper ? wrapper->mlv_object : nullptr;
+    if (!wrapper) {
+        LOGE(RAW_TAG, "applyProcessingSettings: Invalid wrapper");
+        return;
+    }
+    // Keep a renderer from observing only part of a restored per-clip receipt.
+    std::lock_guard<std::mutex> renderLock(wrapper->render_mutex);
+    mlvObject_t *video = wrapper->mlv_object;
     if (!video || !video->processing) {
         LOGE(RAW_TAG, "applyProcessingSettings: Invalid MLV object or processing");
         return;
     }
 
     const char *transfer = jstring_to_cstr(env, transferFunction);
-
-    // Keep a renderer from observing only part of a restored per-clip receipt.
-    std::lock_guard<std::mutex> renderLock(wrapper->render_mutex);
     processingObject_t *processing = video->processing;
 
     // Restore the profile bundle first, then its independently editable
@@ -996,7 +992,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_RawCorrectionNative_setTransferFunction(
         JNIEnv *env, jobject /* this */, jlong handle, jstring transferFunction) {
 
-    mlvObject_t *video = getMlvObjectFromHandle(handle);
+    const ClipReadLock guard(handle);
+    mlvObject_t *video = guard.clip;
     if (!video || !video->processing) {
         LOGE(RAW_TAG, "setTransferFunction: Invalid MLV object or processing");
         return;
@@ -1030,7 +1027,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_RawCorrectionNative_setImageProfile(
         JNIEnv *env, jobject /* this */, jlong handle, jint profileIndex) {
 
-    mlvObject_t *video = getMlvObjectFromHandle(handle);
+    const ClipReadLock guard(handle);
+    mlvObject_t *video = guard.clip;
     if (!video || !video->processing) {
         LOGE(RAW_TAG, "setImageProfile: Invalid MLV object or processing");
         return;

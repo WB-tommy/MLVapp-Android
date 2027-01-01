@@ -6,7 +6,7 @@
 
 #define getMlvRawCacheLimitMegaBytes(video) (video)->cache_limit_mb
 #define getMlvRawCacheLimitFrames(video) (video)->cache_limit_frames
-#define isMlvObjectCaching(video) (video)->cache_thread_count
+#define isMlvObjectCaching(video) __atomic_load_n(&(video)->cache_thread_count, __ATOMIC_ACQUIRE)
 /* And here's an UNUSED (at this moment) macrofuntion - ignored */
 #define setMlvCacheStartFrame(video, startFrame) (video)->cache_start_frame = (startFrame)
 

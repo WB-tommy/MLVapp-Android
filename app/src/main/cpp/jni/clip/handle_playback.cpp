@@ -208,9 +208,8 @@ void recordMcrawDecoderBenchmark(JniClipWrapper *wrapper,
 
 } // namespace
 
-// Fills a direct ByteBuffer with raw uint16_t RGB pixels (Split-Byte / GL_RG8 path).
-// The 16-bit value for each channel is stored as 2 bytes in little-endian order,
-// which maps directly to GL_RG8 (low byte = .r, high byte = .g) in the shader.
+// Fills a direct ByteBuffer with raw uint16_t RGB pixels, uploaded unchanged
+// into a GL_RGB16UI texture.
 // Java side must allocate: capacity = width * height * 3 * sizeof(uint16_t) = 6 bytes/px
 extern "C" JNIEXPORT jboolean JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillFrame16(
@@ -260,8 +259,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillFrame16(
   // Decode the frame into the wrapper's 16-bit RGB buffer
   getMlvProcessedFrame16(nativeClip, frameIndex, rgbBuf, cores);
 
-  // Zero-cost upload: raw uint16_t bytes are already in the correct layout
-  // for GL_RG8 (little-endian: low byte first, high byte second per texel).
   memcpy(dstBuf, rgbBuf, needed);
 
   return JNI_TRUE;
@@ -351,6 +348,14 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillCorrectedRawBayer16(
     }
     return kRawGpuDecodeHardFailure;
   }
+
+  // Scale with the levels the core just set for this frame, not the recorded
+  // ones: it lowers white to 99.3% to avoid pink grain in the highlights.
+  pthread_mutex_lock(&nativeClip->processing_mutex);
+  correctedInfo.black_level = nativeClip->processing->black_level;
+  correctedInfo.white_level =
+      static_cast<float>(nativeClip->processing->white_level);
+  pthread_mutex_unlock(&nativeClip->processing_mutex);
 
   const int correctedCfa = rawCfaToGpuEnum(correctedInfo.cfa_pattern);
   if (!std::isfinite(correctedInfo.black_level) ||
@@ -503,7 +508,9 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillRawGpuPreviewState(
       static_cast<float>(processing->shadows_highlights.highlights);
   params[21] = static_cast<float>(processing->vibrance);
   params[22] = static_cast<float>(processing->saturation);
-  params[23] = static_cast<float>(processing->highest_green) / 65535.0f;
+  // Same value as highest_green, but not rounded down to an integer: the shader
+  // does not round either and would miss clipped green at negative exposure.
+  params[23] = std::min(params[3], 1.0f);
   params[24] = 0.5f / 65535.0f;
   params[25] = static_cast<float>(processing->colour_gamut);
 
@@ -516,37 +523,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_fillRawGpuPreviewState(
   pthread_mutex_unlock(&nativeClip->processing_mutex);
 
   memcpy(paramsDst, params, kGpuPreviewParamsBytes);
-  return JNI_TRUE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_fm_magiclantern_forum_nativeInterface_NativeLib_setRawGpuPreviewCaching(
-    JNIEnv * /*env*/, jclass /*clazz*/, jlong handle, jboolean enabled) {
-  if (handle == 0) {
-    return JNI_FALSE;
-  }
-
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  // Cache control is dispatched off the UI/GL threads and must not be lost to
-  // a transient in-flight render. Wait for that render to finish, then make
-  // the requested benchmark state deterministic.
-  std::lock_guard<std::mutex> lock(wrapper->render_mutex);
-
-  mlvObject_t *nativeClip = wrapper->mlv_object;
-  if (!isUsableRawClip(nativeClip)) {
-    return JNI_FALSE;
-  }
-
-  const bool cachingEnabled = nativeClip->stop_caching == 0;
-  const bool shouldEnable = enabled == JNI_TRUE;
-  if (cachingEnabled != shouldEnable) {
-    if (shouldEnable) {
-      enableMlvCaching(nativeClip);
-    } else {
-      disableMlvCaching(nativeClip);
-    }
-  }
-
   return JNI_TRUE;
 }
 
@@ -575,8 +551,8 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_setMcrawParallelDecoder(
 extern "C" JNIEXPORT jlong JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_getAudioBufferSize(
     JNIEnv *env, jobject /* this */, jlong handle) {
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  auto *nativeClip = wrapper->mlv_object;
+  const ClipReadLock guard(handle);
+  auto *nativeClip = guard.clip;
   if (!nativeClip || !doesMlvHaveAudio(nativeClip)) {
     return 0;
   }
@@ -592,8 +568,8 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_getAudioBufferSize(
 extern "C" JNIEXPORT jint JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_getAudioBytesPerSample(
     JNIEnv *env, jobject /* this */, jlong handle) {
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  auto *nativeClip = wrapper->mlv_object;
+  const ClipReadLock guard(handle);
+  auto *nativeClip = guard.clip;
   if (!nativeClip || !doesMlvHaveAudio(nativeClip)) {
     return 0;
   }
@@ -616,9 +592,9 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_readAudioBuffer(
     return 0;
   }
 
-  auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-  auto *nativeClip = wrapper->mlv_object;
-  if (!doesMlvHaveAudio(nativeClip)) {
+  const ClipReadLock guard(handle);
+  auto *nativeClip = guard.clip;
+  if (!nativeClip || !doesMlvHaveAudio(nativeClip)) {
     return 0;
   }
 

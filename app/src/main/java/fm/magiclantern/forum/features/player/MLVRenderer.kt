@@ -16,12 +16,12 @@ import kotlin.math.abs
  * Preview renderer with two deliberately separate paths:
  *
  *  * Standard: native code returns fully processed RGB16 and GLES presents it.
- *  * Experimental RAW: native code decodes Bayer and applies only low-level
+ *  * GPU playback: native code decodes Bayer and applies only low-level
  *    CPU RAW corrections. GLES applies levels, Bayer-domain WB, bilinear
  *    demosaic, desktop-ordered Processing controls, colour/profile transforms,
  *    and native-generated LUTs.
  *
- * The experimental path never affects export and falls back to the standard path
+ * The GPU path never affects export and falls back to the standard path
  * when CPU RAW preparation or any required GLES resource is unavailable.
  * Clarity and shadows/highlights use a downsampled edge-aware luminance preview;
  * CPU preview/export retain the desktop recursive-bilateral reference.
@@ -50,21 +50,11 @@ class MlvRenderer(
     private val standardFragmentShader = """
         #version 300 es
         precision highp float;
-        uniform sampler2D uTexture;
-        uniform int uVideoWidth;
+        uniform highp usampler2D uTexture;
         in vec2 vTex;
         out vec4 fragColor;
         void main() {
-            // Three RG8 texels hold the little-endian bytes of one RGB16 pixel.
-            float texW = float(uVideoWidth * 3);
-            float base = floor(vTex.x * float(uVideoWidth)) * 3.0;
-            vec2 rb = texture(uTexture, vec2((base + 0.5) / texW, vTex.y)).rg;
-            vec2 gb = texture(uTexture, vec2((base + 1.5) / texW, vTex.y)).rg;
-            vec2 bb = texture(uTexture, vec2((base + 2.5) / texW, vTex.y)).rg;
-            float r = (rb.y * 65280.0 + rb.x * 255.0) / 65535.0;
-            float g = (gb.y * 65280.0 + gb.x * 255.0) / 65535.0;
-            float b = (bb.y * 65280.0 + bb.x * 255.0) / 65535.0;
-            fragColor = vec4(r, g, b, 1.0);
+            fragColor = vec4(vec3(texture(uTexture, vTex).rgb) / 65535.0, 1.0);
         }
     """.trimIndent()
 
@@ -500,7 +490,6 @@ class MlvRenderer(
     private var gpuDisplayProgram = 0
 
     private var standardTextureUniform = -1
-    private var standardWidthUniform = -1
     private var standardScaleUniform = -1
     private var standardStretchUniform = -1
     private var localRawUniform = -1
@@ -574,7 +563,7 @@ class MlvRenderer(
     private var gpuFailureLogged = false
     private var gpuPathLoggedBackend = DECODER_BACKEND_UNSET
     private var processedGpuFrameHandle = 0L
-    private var cacheRestoreRequestedHandle = 0L
+    private var reportedGpuFailureHandle = 0L
     private var pendingNativeCpuFallbackHandle = 0L
     private var pendingNativeCpuFallbackVersion = Long.MIN_VALUE
     private var gpuStateFailureCount = 0
@@ -673,7 +662,7 @@ class MlvRenderer(
             gpuHardFailure = false
             gpuFailureLogged = false
             gpuFailureHandle = 0L
-            cacheRestoreRequestedHandle = 0L
+            reportedGpuFailureHandle = 0L
         }
 
         if (clipHandle == 0L || videoWidth <= 0 || videoHeight <= 0) {
@@ -696,10 +685,9 @@ class MlvRenderer(
             !viewModel.requiresCpuProcessingPreview() &&
             !viewModel.requiresRawGpuNativeCpuFallback(clipHandle, processingVersion)
         if (!wantsGpu) {
-            // The ViewModel restores normal caching when the experiment is
-            // disabled. Clear the per-handle notification marker so a later
+            // Clear the per-handle notification marker so a later
             // context/clip attempt can report its own hard failure.
-            cacheRestoreRequestedHandle = 0L
+            reportedGpuFailureHandle = 0L
         }
 
         if (wantsGpu && !gpuHardFailure) {
@@ -730,16 +718,11 @@ class MlvRenderer(
             val fallbackVersion = pendingNativeCpuFallbackVersion
             pendingNativeCpuFallbackHandle = 0L
             pendingNativeCpuFallbackVersion = Long.MIN_VALUE
-            // Defer cache restoration until after this frame's CPU draw so its
-            // fillFrame16 try-lock cannot lose to the cache-policy transition.
             viewModel.reportRawGpuRequiresCpuProcessing(clipHandle, fallbackVersion)
         }
 
-        if (wantsGpu && gpuHardFailure && cacheRestoreRequestedHandle != clipHandle) {
-            // Request restoration only after the same-frame CPU draw. Otherwise
-            // the async cache transition can win render_mutex and make that
-            // immediate fallback miss its frame.
-            cacheRestoreRequestedHandle = clipHandle
+        if (wantsGpu && gpuHardFailure && reportedGpuFailureHandle != clipHandle) {
+            reportedGpuFailureHandle = clipHandle
             viewModel.reportRawGpuHardFailure(clipHandle)
         }
 
@@ -782,7 +765,6 @@ class MlvRenderer(
         height: Int
     ): DrawResult {
         if (standardProgram == 0 || standardTexture == 0) return DrawResult(false, 0L)
-        if (!ensureStandardTexture(width, height)) return DrawResult(false, 0L)
 
         val buffer = viewModel.getOrAllocateFrameBuffer(width, height)
             ?: return DrawResult(false, 0L)
@@ -797,8 +779,13 @@ class MlvRenderer(
             height
         )
         val decodeNs = System.nanoTime() - decodeStart
+        if (!decoded && viewModel.settledStillPreview.value) {
+            // Nothing else redraws a paused picture once the clip is free again.
+            viewModel.retrySettledStill()
+        }
 
         if (decoded) {
+            if (!ensureStandardTexture(width, height)) return DrawResult(false, decodeNs)
             buffer.position(0)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, standardTexture)
@@ -808,15 +795,20 @@ class MlvRenderer(
                 0,
                 0,
                 0,
-                width * 3,
+                width,
                 height,
-                GLES30.GL_RG,
-                GLES30.GL_UNSIGNED_BYTE,
+                GLES30.GL_RGB_INTEGER,
+                GLES30.GL_UNSIGNED_SHORT,
                 buffer
             )
             if (!checkGlError("standard glTexSubImage2D")) {
                 return DrawResult(false, decodeNs)
             }
+        } else if (standardTextureWidth != width || standardTextureHeight != height) {
+            // No CPU frame uploaded yet: keep the last GPU frame on screen instead.
+            val preserved = processedGpuFrameHandle == handle &&
+                drawProcessedTexture(width, height)
+            return DrawResult(preserved, decodeNs)
         }
 
         // Preserve the previous frame on a transient try-lock failure, matching
@@ -826,7 +818,6 @@ class MlvRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         GLES30.glUseProgram(standardProgram)
         setPresentationUniforms(standardProgram, width, height)
-        GLES30.glUniform1i(standardWidthUniform, width)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, standardTexture)
         GLES30.glUniform1i(standardTextureUniform, 0)
@@ -1013,12 +1004,12 @@ class MlvRenderer(
             GLES30.glTexImage2D(
                 GLES30.GL_TEXTURE_2D,
                 0,
-                GLES30.GL_RG8,
+                GLES30.GL_RGB16UI,
                 1,
                 1,
                 0,
-                GLES30.GL_RG,
-                GLES30.GL_UNSIGNED_BYTE,
+                GLES30.GL_RGB_INTEGER,
+                GLES30.GL_UNSIGNED_SHORT,
                 null
             )
             standardTextureWidth = 0
@@ -1207,16 +1198,16 @@ class MlvRenderer(
         if (standardTextureWidth == width && standardTextureHeight == height) return true
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, standardTexture)
-        configureNormalizedTexture(GLES30.GL_NEAREST)
+        configureIntegerTexture()
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D,
             0,
-            GLES30.GL_RG8,
-            width * 3,
+            GLES30.GL_RGB16UI,
+            width,
             height,
             0,
-            GLES30.GL_RG,
-            GLES30.GL_UNSIGNED_BYTE,
+            GLES30.GL_RGB_INTEGER,
+            GLES30.GL_UNSIGNED_SHORT,
             null
         )
         if (!checkGlError("standard texture allocation")) return false
@@ -1457,7 +1448,6 @@ class MlvRenderer(
     private fun cacheUniformLocations() {
         if (standardProgram != 0) {
             standardTextureUniform = GLES30.glGetUniformLocation(standardProgram, "uTexture")
-            standardWidthUniform = GLES30.glGetUniformLocation(standardProgram, "uVideoWidth")
             standardScaleUniform = GLES30.glGetUniformLocation(standardProgram, "uScale")
             standardStretchUniform = GLES30.glGetUniformLocation(standardProgram, "uStretch")
         }
@@ -1567,7 +1557,7 @@ class MlvRenderer(
         }
         if (!gpuFailureLogged) {
             gpuFailureLogged = true
-            Log.e(tag, "Experimental RAW GPU preview disabled for this EGL context: $reason")
+            Log.e(tag, "RAW GPU preview disabled for this EGL context: $reason")
         }
     }
 
@@ -1633,7 +1623,7 @@ class MlvRenderer(
         gpuFailureLogged = false
         gpuPathLoggedBackend = DECODER_BACKEND_UNSET
         processedGpuFrameHandle = 0L
-        cacheRestoreRequestedHandle = 0L
+        reportedGpuFailureHandle = 0L
         pendingNativeCpuFallbackHandle = 0L
         pendingNativeCpuFallbackVersion = Long.MIN_VALUE
         gpuStateFailureCount = 0

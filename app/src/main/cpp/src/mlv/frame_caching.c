@@ -76,7 +76,7 @@ void setMlvRawCacheLimitMegaBytes(mlvObject_t * video, uint64_t megaByteLimit)
         {
             has_caching = 1;
             video->stop_caching = 1;
-            while (video->cache_thread_count) usleep(100);
+            while (isMlvObjectCaching(video)) usleep(100);
         }
 
         /* Resize cache block - to maximum allowed or enough to fit whole clip if it is smaller */
@@ -123,7 +123,7 @@ void setMlvRawCacheLimitFrames(mlvObject_t * video, uint64_t frameLimit)
         {
             has_caching = 1;
             video->stop_caching = 1;
-            while (video->cache_thread_count) usleep(100);
+            while (isMlvObjectCaching(video)) usleep(100);
         }
 
         /* Resize cache block - to maximum allowed or enough to fit whole clip if it is smaller */
@@ -228,17 +228,26 @@ int find_mlv_frame_to_cache(mlvObject_t * video, uint64_t * index,
 void add_mlv_cache_thread(mlvObject_t * video)
 {
     pthread_t thread;
-    pthread_create(&thread, NULL, (void *)an_mlv_cache_thread, (void *)video);
+    /* Count the worker before it runs. If it counted itself, freeMlvObject()
+     * could see zero and free the clip under a worker that is still starting. */
+    __atomic_add_fetch(&video->cache_thread_count, 1, __ATOMIC_ACQ_REL);
+    if (pthread_create(&thread, NULL, (void *)an_mlv_cache_thread, (void *)video) != 0)
+    {
+        __atomic_sub_fetch(&video->cache_thread_count, 1, __ATOMIC_ACQ_REL);
+        return;
+    }
+    /* Never joined, so let the system reclaim its stack on exit */
+    pthread_detach(thread);
 }
 
 /* Add as many of these as you want :) */
 void an_mlv_cache_thread(mlvObject_t * video)
 {
-    if (!isMlvActive(video)) return;
-
-    pthread_mutex_lock( &video->g_mutexCount );
-    video->cache_thread_count++;
-    pthread_mutex_unlock( &video->g_mutexCount );
+    if (!isMlvActive(video))
+    {
+        __atomic_sub_fetch(&video->cache_thread_count, 1, __ATOMIC_ACQ_REL);
+        return;
+    }
 
     uint32_t height = getMlvHeight(video);
     uint32_t width = getMlvWidth(video);
@@ -343,9 +352,9 @@ void an_mlv_cache_thread(mlvObject_t * video)
     free(imagefloat2d);
     free(imagefloat1d);
 
-    pthread_mutex_lock( &video->g_mutexCount );
-    video->cache_thread_count--;
-    pthread_mutex_unlock( &video->g_mutexCount );
+    /* Must be the last access: the clip may be freed as soon as this hits zero,
+     * which is why it cannot be a decrement under one of the clip's mutexes. */
+    __atomic_sub_fetch(&video->cache_thread_count, 1, __ATOMIC_ACQ_REL);
 }
 
 /* Gets a freshly debayered frame every time ( temp memory should be Width * Height * sizeof(float) ) */

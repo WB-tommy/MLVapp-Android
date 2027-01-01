@@ -96,6 +96,7 @@ fun FullScreenView(
         playerViewModel.experimentalMcrawParallelDecoder.collectAsState()
     val settledStillPreview by
         playerViewModel.settledStillPreview.collectAsState()
+    val stillRedrawRequests by playerViewModel.stillRedrawRequests.collectAsState()
 
     var controlsVisible by rememberSaveable(clipGUID) { mutableStateOf(true) }
     var autoHideJobKey by remember(clipGUID) { mutableLongStateOf(0L) }
@@ -143,6 +144,7 @@ fun FullScreenView(
                         experimentalRawGpuPreview.let { _ -> }
                         experimentalMcrawParallelDecoder.let { _ -> }
                         settledStillPreview.let { _ -> }
+                        stillRedrawRequests.let { _ -> }
                         glSurfaceView.requestRender()
                     },
                     onRelease = { glSurfaceView ->

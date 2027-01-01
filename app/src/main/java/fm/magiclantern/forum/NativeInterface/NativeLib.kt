@@ -46,9 +46,10 @@ object NativeLib {
      * demosaic, profile, and grading are not applied here.
      *
      * [dst] must be direct with at least width * height * 2 bytes. [frameInfo]
-     * must be a native-order direct buffer of four Floats: full-scale black,
-     * full-scale white, CFA enum, and representation bit depth. It is committed
-     * only when [dst] contains a complete corrected frame.
+     * must be a native-order direct buffer of four Floats: the full-scale black
+     * and white levels the CPU path uses for this frame, CFA enum, and
+     * representation bit depth. It is committed only when [dst] contains a
+     * complete corrected frame.
      * Returns -1 for transient lock contention, -2 for an unsupported or hard
      * decode failure, or the backend used: 0=current MCRAW, 1=row-parallel
      * MCRAW, 2=classic MLV built-in decode.
@@ -82,12 +83,6 @@ object NativeLib {
         handle: Long,
         params: ByteBuffer,
         toneLut: ByteBuffer
-    ): Boolean
-
-    /** Enables or disables the CPU RGB frame cache for RAW GPU preview mode. */
-    external fun setRawGpuPreviewCaching(
-        handle: Long,
-        enabled: Boolean
     ): Boolean
 
     /** Selects the shared MCRAW type-7 decoder for this clip's CPU/GPU paths. */

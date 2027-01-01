@@ -17,12 +17,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_checkCameraModel(
         return -1;
     }
 
-    // Correctly cast to the wrapper first, then get the mlv_object
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(static_cast<uintptr_t>(handle));
-    if (!wrapper || !wrapper->mlv_object) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return -1;
     }
-    auto *nativeClip = wrapper->mlv_object;
 
     return llrpDetectFocusDotFixMode(nativeClip);
 }
@@ -36,12 +35,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_getFpmName(
         return env->NewStringUTF("null handle");
     }
 
-    // Correctly cast to the wrapper first, then get the mlv_object
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(static_cast<uintptr_t>(handle));
-    if (!wrapper || !wrapper->mlv_object) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return env->NewStringUTF("failed to cast handle");
     }
-    auto *nativeClip = wrapper->mlv_object;
 
     const uint32_t cameraID = nativeClip->IDNT.cameraModel;
     int width = nativeClip->RAWI.raw_info.width;
@@ -66,12 +64,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_refreshFocusPixelMap(
     if (handle == 0) {
         return;
     }
-    // Correctly cast to the wrapper first, then get the mlv_object
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(static_cast<uintptr_t>(handle));
-    if (!wrapper || !wrapper->mlv_object) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return;
     }
-    auto *nativeClip = wrapper->mlv_object;
 
     llrpResetFpmStatus(nativeClip);
     llrpResetBpmStatus(nativeClip);
@@ -85,12 +82,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_setFocusPixelMode(
     if (handle == 0) {
         return;
     }
-    // Correctly cast to the wrapper first, then get the mlv_object
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(static_cast<uintptr_t>(handle));
-    if (!wrapper || !wrapper->mlv_object) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return;
     }
-    auto *nativeClip = wrapper->mlv_object;
 
     llrpSetFocusPixelMode(nativeClip, mode);
 }
@@ -101,12 +97,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_setFixRawMode(
     if (handle == 0) {
         return;
     }
-    // Correctly cast to the wrapper first, then get the mlv_object
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(static_cast<uintptr_t>(handle));
-    if (!wrapper || !wrapper->mlv_object) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return;
     }
-    auto *nativeClip = wrapper->mlv_object;
 
     llrpSetFixRawMode(nativeClip, enabled ? 1 : 0);
 }

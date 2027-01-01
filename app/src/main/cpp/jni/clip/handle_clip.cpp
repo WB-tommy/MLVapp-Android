@@ -13,6 +13,7 @@
 #include <cstring>
 #include <strings.h>
 #include <unistd.h>
+#include <utility>
 
 namespace {
     constexpr const char *kJniTag = "MLVApp-JNI";
@@ -70,7 +71,7 @@ namespace {
 } // namespace
 
 mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
-                          jlong cacheSize, jint cores,
+                          jlong /* cacheSize */, jint cores,
                           bool useParallelMcrawDecoder, bool isFull) {
     int mlvErr = MLV_ERR_NONE;
     char mlvErrMsg[256] = {0};
@@ -92,9 +93,12 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
 
         nativeClip = initMlvObject();
         if (nativeClip != nullptr) {
-            /* Apply decoder policy before open starts cache workers. Keep the
-             * established four cache workers during open, but give each RAW
-             * decode the caller's bounded CPU budget from frame 0. */
+            /* Frame cache off, as in desktop: it holds AMaZE frames whatever
+             * debayer the clip uses. Before open, so that no worker starts and
+             * no memory is reserved. */
+            disableMlvCaching(nativeClip);
+            setMlvRawCacheLimitMegaBytes(nativeClip, 0);
+            /* Give each RAW decode the caller's bounded CPU budget from frame 0. */
             setMlvMcrawDecoder(
                 nativeClip,
                 useParallelMcrawDecoder ? MCRAW_DECODER_ROW_PARALLEL
@@ -124,7 +128,6 @@ mlvObject_t *getMlvObject(JNIEnv *env, jintArray fds, jstring fileName,
     env->ReleaseStringUTFChars(fileName, filePath);
 
     nativeClip->processing = initProcessingObject();
-    setMlvRawCacheLimitMegaBytes(nativeClip, cacheSize);
     setMlvCpuCores(nativeClip, std::max<jint>(cores, 1));
 
     return nativeClip;
@@ -491,8 +494,8 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
 JNIEXPORT jlongArray JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_getVideoFrameTimestamps(
         JNIEnv *env, jobject /* this */, jlong handle) {
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    auto *nativeClip = wrapper->mlv_object;
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
     if (!nativeClip || nativeClip->frames == 0 ||
         nativeClip->video_index == nullptr) {
         return nullptr;
@@ -592,22 +595,32 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_closeClip(
         return;
     }
     auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    if (wrapper->mlv_object) {
-        freeMlvObject(wrapper->mlv_object);
+    mlvObject_t *nativeClip = nullptr;
+    uint16_t *processingBuffer = nullptr;
+    {
+        // Waits for in-flight users, then hides the clip from later ones.
+        std::lock_guard<std::mutex> renderLock(wrapper->render_mutex);
+        std::lock_guard<std::shared_mutex> lifetimeLock(wrapper->lifetime_mutex);
+        nativeClip = std::exchange(wrapper->mlv_object, nullptr);
+        processingBuffer = std::exchange(wrapper->processing_buffer_16bit, nullptr);
     }
-    delete[] wrapper->processing_buffer_16bit;
-    delete wrapper;
+    // Nobody can reach the clip any more, so free it without blocking callers.
+    if (nativeClip) {
+        freeClipAndProcessing(nativeClip);
+    }
+    delete[] processingBuffer;
+    // shortcut: keeps the empty wrapper (a few hundred bytes per opened clip) so
+    // stale handles stay valid; use a handle table if that ever matters.
 }
 
 JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_setDebayerMode(
         JNIEnv *env, jobject /* this */, jlong handle, jint mode) {
-    if (handle == 0) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return;
     }
-
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    auto *nativeClip = wrapper->mlv_object;
 
     switch (mode) {
         case 0:

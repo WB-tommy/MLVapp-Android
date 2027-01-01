@@ -55,6 +55,7 @@ fun VideoPlayerScreen(
     val isPlaying by viewModel.isPlaying.collectAsState()
     val settledStillPreview by
         viewModel.settledStillPreview.collectAsState()
+    val stillRedrawRequests by viewModel.stillRedrawRequests.collectAsState()
 
     LaunchedEffect(whiteBalancePickerActive, isPlaying) {
         if (whiteBalancePickerActive && isPlaying) {
@@ -91,6 +92,7 @@ fun VideoPlayerScreen(
                         experimentalRawGpuPreview.let { _ -> }
                         experimentalMcrawParallelDecoder.let { _ -> }
                         settledStillPreview.let { _ -> }
+                        stillRedrawRequests.let { _ -> }
                         glSurfaceView.requestRender()
                     },
                     onRelease = { glSurfaceView ->

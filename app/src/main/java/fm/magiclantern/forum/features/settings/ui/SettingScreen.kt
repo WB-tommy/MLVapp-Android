@@ -79,7 +79,7 @@ fun SettingsContent(viewModel: SettingsViewModel, modifier: Modifier = Modifier)
         )
 
         SwitchSettingItem(
-            title = "Experimental RAW GPU Playback",
+            title = "GPU playback",
             summary = "MCRAW + uncompressed/LJ92 MLV: CPU RAW corrections, then " +
                 "GPU levels, WB, bilinear demosaic, profile and grading",
             checked = experimentalRawGpuPreview,
