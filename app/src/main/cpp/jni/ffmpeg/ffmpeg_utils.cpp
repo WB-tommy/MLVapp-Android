@@ -12,10 +12,12 @@ static const char *LOG_TAG = "FFmpegUtils";
 
 extern "C" {
 #include "libavcodec/avcodec.h"
+#include "libavcodec/bsf.h"
 #include "libavformat/avformat.h"
 #include "libavutil/error.h"
 #include "libavutil/frame.h"
 #include "libavutil/hwcontext.h"
+#include "libavutil/imgutils.h"
 #include "libavutil/opt.h"
 #include "libavutil/pixdesc.h"
 }
@@ -127,6 +129,95 @@ static void apply_software_encoder_options(AVCodecContext *codec_ctx,
     }
 }
 
+// Encodes one black frame with an encoder set up like codec_ctx, returns its packet.
+static int encode_probe_packet(const AVCodecContext *codec_ctx, AVPacket *pkt) {
+    AVCodecContext *probe = avcodec_alloc_context3(codec_ctx->codec);
+    AVCodecParameters *par = avcodec_parameters_alloc();
+    AVFrame *frame = av_frame_alloc();
+    int ret = AVERROR(ENOMEM);
+    if (probe && par && frame) {
+        ret = avcodec_parameters_from_context(par, codec_ctx);
+        if (ret >= 0)
+            ret = avcodec_parameters_to_context(probe, par);
+        probe->time_base = codec_ctx->time_base;
+        probe->gop_size = codec_ctx->gop_size;
+        if (ret >= 0)
+            ret = avcodec_open2(probe, codec_ctx->codec, nullptr);
+
+        frame->format = codec_ctx->pix_fmt;
+        frame->width = codec_ctx->width;
+        frame->height = codec_ctx->height;
+        frame->pts = 0;
+        if (ret >= 0)
+            ret = av_frame_get_buffer(frame, 0);
+        if (ret >= 0) {
+            const ptrdiff_t linesize[4] = {frame->linesize[0], frame->linesize[1],
+                                           frame->linesize[2], frame->linesize[3]};
+            ret = av_image_fill_black(frame->data, linesize, codec_ctx->pix_fmt,
+                                      codec_ctx->color_range, frame->width,
+                                      frame->height);
+        }
+        if (ret >= 0)
+            ret = avcodec_send_frame(probe, frame);
+        if (ret >= 0)
+            ret = avcodec_send_frame(probe, nullptr);
+        if (ret >= 0)
+            ret = avcodec_receive_packet(probe, pkt);
+    }
+    av_frame_free(&frame);
+    avcodec_parameters_free(&par);
+    avcodec_free_context(&probe);
+    return ret;
+}
+
+// Fills codec_ctx->extradata with the SPS/PPS the muxers need up front.
+//
+// With AV_CODEC_FLAG_GLOBAL_HEADER FFmpeg gets them by sending end-of-stream to
+// the encoder, flushing it and then using it for the real frames. Android's own
+// c2.android.avc/hevc encoders do not forget the end-of-stream on a flush: AVC
+// ends after a few frames and HEVC never answers again. A separate encoder that
+// is thrown away afterwards avoids that.
+static int read_mediacodec_header(AVCodecContext *codec_ctx) {
+    AVPacket *pkt = av_packet_alloc();
+    AVBSFContext *bsf = nullptr;
+    int ret = pkt ? encode_probe_packet(codec_ctx, pkt) : AVERROR(ENOMEM);
+    if (ret >= 0)
+        ret = av_bsf_list_parse_str("extract_extradata", &bsf);
+    if (ret >= 0)
+        ret = avcodec_parameters_from_context(bsf->par_in, codec_ctx);
+    if (ret >= 0)
+        ret = av_bsf_init(bsf);
+    if (ret >= 0)
+        ret = av_bsf_send_packet(bsf, pkt);
+    if (ret >= 0)
+        ret = av_bsf_receive_packet(bsf, pkt);
+    if (ret >= 0) {
+        size_t size = 0;
+        const uint8_t *header =
+                av_packet_get_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, &size);
+        ret = header ? 0 : AVERROR_INVALIDDATA;
+        if (header) {
+            codec_ctx->extradata = static_cast<uint8_t *>(
+                    av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE));
+            if (codec_ctx->extradata) {
+                memcpy(codec_ctx->extradata, header, size);
+                codec_ctx->extradata_size = static_cast<int>(size);
+            } else {
+                ret = AVERROR(ENOMEM);
+            }
+        }
+    }
+    av_bsf_free(&bsf);
+    av_packet_free(&pkt);
+    if (ret < 0) {
+        char errbuf[AV_ERROR_MAX_STRING_SIZE] = {0};
+        av_strerror(ret, errbuf, sizeof(errbuf));
+        LOGW(LOG_TAG, "Could not read the stream header of '%s' (%s), "
+                      "leaving it to FFmpeg", codec_ctx->codec->name, errbuf);
+    }
+    return ret;
+}
+
 int configure_video_codec_context(AVCodecContext *codec_ctx,
                                   const VideoPreset &preset,
                                   const EncoderCandidate &candidate,
@@ -149,8 +240,7 @@ int configure_video_codec_context(AVCodecContext *codec_ctx,
 
     if (codec_ctx->bit_rate == 0 && preset.codec_id == AV_CODEC_ID_DNXHD) {
         if (preset.dnxhd_profile >= 0) {
-            codec_ctx->bit_rate = default_dnxhd_bitrate(
-                    codec_ctx->width, codec_ctx->height, fps, preset.dnxhd_profile);
+            codec_ctx->bit_rate = default_dnxhd_bitrate(preset.dnxhd_profile);
         } else if (!preset.profile_opt.empty()) {
             codec_ctx->bit_rate = default_dnxhr_bitrate(
                     codec_ctx->width, codec_ctx->height, preset.profile_opt);
@@ -212,7 +302,11 @@ int configure_video_codec_context(AVCodecContext *codec_ctx,
     codec_ctx->color_range = color_tags.color_range;
 
     if (fmt_ctx->oformat->flags & AVFMT_GLOBALHEADER) {
-        codec_ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        const bool needs_probe = candidate.name == "h264_mediacodec" ||
+                                 candidate.name == "hevc_mediacodec";
+        if (!needs_probe || read_mediacodec_header(codec_ctx) < 0) {
+            codec_ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        }
     }
 
     if (!candidate.is_hardware) {

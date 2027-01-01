@@ -666,7 +666,7 @@ int mr_decoder_open(mr_ctx_t *ctx, int fd, const char *filename)
 
     if (!ctx->fd)
     {
-        sprintf(ctx->error_message, "Failed to open file: %s", filename);
+        snprintf(ctx->error_message, sizeof(ctx->error_message), "Failed to open file: %s", filename);
         return -1;
     }
 

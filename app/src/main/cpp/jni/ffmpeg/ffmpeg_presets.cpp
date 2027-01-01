@@ -45,52 +45,20 @@ int64_t default_dnxhr_bitrate(int width, int height,
   return scaled;
 }
 
-const int64_t kDnxhdBitrates[] = {36000000,  45000000,  50000000,  75000000,
-                                  90000000,  100000000, 115000000, 120000000,
-                                  145000000, 175000000, 185000000, 220000000,
-                                  240000000, 290000000, 365000000, 440000000};
-
-int64_t snap_to_closest_dnxhd_bitrate(int64_t target_bps) {
-  int64_t closest = kDnxhdBitrates[0];
-  int64_t min_diff = std::abs(target_bps - closest);
-  for (int64_t bitrate : kDnxhdBitrates) {
-    int64_t diff = std::abs(target_bps - bitrate);
-    if (diff < min_diff) {
-      min_diff = diff;
-      closest = bitrate;
-    }
+// FFmpeg uses the DNxHD bitrate only to pick a profile from size, bit depth and
+// one of a few listed rates. The profile fixes the bytes per frame, so the real
+// bitrate follows the frame rate and one listed value works for all of them.
+int64_t default_dnxhd_bitrate(int dnxhd_profile) {
+  switch (dnxhd_profile) {
+  case DNXHD_1080P_10BIT:
+    return 185000000;
+  case DNXHD_1080P_8BIT:
+    return 120000000;
+  case DNXHD_720P_10BIT:
+    return 90000000;
+  default:
+    return 60000000;
   }
-  return closest;
-}
-
-int64_t default_dnxhd_bitrate(int width, int height, AVRational fps,
-                              int dnxhd_profile) {
-  const int64_t base_pixels_1080 = 1920LL * 1080;
-  const int64_t base_pixels_720 = 1280LL * 720;
-  const double fps_val = av_q2d(fps);
-  const bool is_1080 = (width >= 1920 || height >= 1080);
-
-  int64_t base_bps = 0;
-  if (is_1080) {
-    if (dnxhd_profile == DNXHD_1080P_10BIT)
-      base_bps = 185000000;
-    else if (dnxhd_profile == DNXHD_1080P_8BIT)
-      base_bps = 120000000;
-    else
-      base_bps = 120000000;
-  } else {
-    if (dnxhd_profile == DNXHD_720P_10BIT)
-      base_bps = 90000000;
-    else
-      base_bps = 60000000;
-  }
-
-  const int64_t ref_pixels = is_1080 ? base_pixels_1080 : base_pixels_720;
-  double scale = static_cast<double>(std::max(1, width) * std::max(1, height)) /
-                 static_cast<double>(ref_pixels);
-  double fps_scale = fps_val > 0.0 ? (fps_val / 25.0) : 1.0;
-  int64_t target = static_cast<int64_t>(base_bps * scale * fps_scale);
-  return snap_to_closest_dnxhd_bitrate(target);
 }
 
 // Standard DNxHD frame rates as exact AVRationals
@@ -367,11 +335,12 @@ VideoPreset select_video_preset(const export_options_t &options) {
     preset.extension = ".webm";
     preset.pixel_format = AV_PIX_FMT_YUV420P;
     if (options.vp9_quality == VP9_QUALITY_LOSSLESS) {
+      // MediaCodec has no lossless VP9, so only libvpx is offered.
       preset.crf = "0";
     } else {
       preset.crf = "18";
+      preset.encoder_candidates.push_back({"vp9_mediacodec", true});
     }
-    preset.encoder_candidates.push_back({"vp9_mediacodec", true});
     preset.encoder_candidates.push_back({"libvpx-vp9", false});
 
     break;

@@ -43,9 +43,7 @@ static uint64_t file_set_pos(FILE *stream, uint64_t offset, int whence)
 /* unload the darkframe mlv */
 static void df_unload( mlvObject_t* df_mlv )
 {
-    /* External dark-frame loading always opens exactly one descriptor.
-     * openMlvClip decrements filenum on several error paths, so filenum is
-     * not a reliable ownership count for partial objects. */
+    /* External dark-frame loading always opens exactly one descriptor. */
     int entries = df_mlv->file ? 1 : 0;
     /* Close all MLV file chunks */
     FILE** files = df_mlv->file;
@@ -108,11 +106,11 @@ static int df_load_ext(mlvObject_t * video, char * error_message)
     pthread_mutex_init(&df_mlv.g_mutexFind, NULL);
     pthread_mutex_init(&df_mlv.g_mutexCount, NULL);
     pthread_mutex_init(&df_mlv.cache_mutex, NULL);
-    char err_msg[256] = { 0 };
+    char err_msg[MLV_ERROR_MESSAGE_SIZE] = { 0 };
     int ret = openMlvClip(&df_mlv, &dark_frame_fd, 1,
                           video->llrawproc->dark_frame_filename,
                           MLV_OPEN_PREVIEW, err_msg);
-    int descriptor_wrapped = df_mlv.file && df_mlv.file[0];
+    /* openMlvClip owns the descriptor now, also when it failed */
     video->llrawproc->dark_frame_fds[0] = -1;
     if(ret != 0)
     {
@@ -121,7 +119,6 @@ static int df_load_ext(mlvObject_t * video, char * error_message)
 #endif
         if(error_message != NULL) strcpy(error_message, err_msg);
         df_unload(&df_mlv);
-        if(!descriptor_wrapped) close(dark_frame_fd);
         return ret;
     }
 

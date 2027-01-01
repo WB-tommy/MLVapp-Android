@@ -46,7 +46,8 @@ struct FdIoContext {
 
 // FdIoContext functions
 std::unique_ptr<FdIoContext> make_fd_io(int fd);
-void free_fd_io(std::unique_ptr<FdIoContext> &io);
+// Returns < 0 if any write through this io, or closing it, failed.
+int free_fd_io(std::unique_ptr<FdIoContext> &io);
 
 // Image sequence export (TIFF/PNG)
 int export_image_sequence(mlvObject_t *video, const export_options_t &options,

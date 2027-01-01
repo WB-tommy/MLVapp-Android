@@ -28,16 +28,30 @@ extern "C" {
 
 static const char *LOG_TAG = "FFmpegHandler";
 
+static int write_fully(int fd, const uint8_t *buf, int size) {
+  int done = 0;
+  while (done < size) {
+    const ssize_t written =
+        write(fd, buf + done, static_cast<size_t>(size - done));
+    if (written < 0 && errno == EINTR)
+      continue;
+    if (written <= 0) {
+      const int err = written < 0 ? errno : EIO;
+      LOGE(LOG_TAG, "write failed: fd=%d, wrote %d of %d, errno=%d (%s)", fd,
+           done, size, err, strerror(err));
+      return AVERROR(err);
+    }
+    done += static_cast<int>(written);
+  }
+  return 0;
+}
+
 static int fd_write_packet(void *opaque, const uint8_t *buf, int buf_size) {
   auto *io = reinterpret_cast<FdIoContext *>(opaque);
   if (!io)
     return AVERROR(EINVAL);
-  const ssize_t written = write(io->fd, buf, static_cast<size_t>(buf_size));
-  if (written < 0) {
-    LOGE(LOG_TAG, "fd_write_packet failed: fd=%d, size=%d, errno=%d (%s)",
-         io->fd, buf_size, errno, strerror(errno));
-  }
-  return static_cast<int>(written);
+  const int err = write_fully(io->fd, buf, buf_size);
+  return err < 0 ? err : buf_size;
 }
 
 static int64_t fd_seek_packet(void *opaque, int64_t offset, int whence) {
@@ -75,20 +89,82 @@ std::unique_ptr<FdIoContext> make_fd_io(int fd) {
   return io;
 }
 
-void free_fd_io(std::unique_ptr<FdIoContext> &io) {
+int free_fd_io(std::unique_ptr<FdIoContext> &io) {
   if (!io)
-    return;
+    return 0;
+  int ret = 0;
   if (io->ctx) {
     avio_flush(io->ctx);
+    ret = io->ctx->error;
     avio_context_free(&io->ctx);
   }
   if (io->buffer) {
     av_free(io->buffer);
   }
-  if (io->fd >= 0) {
-    close(io->fd);
+  if (io->fd >= 0 && close(io->fd) != 0) {
+    const int err = errno;
+    LOGE(LOG_TAG, "close failed: fd=%d, errno=%d (%s)", io->fd, err,
+         strerror(err));
+    if (ret >= 0)
+      ret = AVERROR(err);
   }
   io.reset();
+  return ret;
+}
+
+// FFmpeg puts the codec config of Android's VP9 encoder in front of the first
+// frame, which makes the stream undecodable. The config is a list of id, length,
+// value entries. A frame always starts with the bits 10.
+static bool drop_vp9_codec_config(AVPacket *pkt) {
+  while (pkt->size > 2 && (pkt->data[0] >> 6) != 2) {
+    const int entry_size = 2 + pkt->data[1];
+    if (entry_size >= pkt->size)
+      return false;
+    pkt->data += entry_size;
+    pkt->size -= entry_size;
+  }
+  return pkt->size > 0 && (pkt->data[0] >> 6) == 2;
+}
+
+static int write_video_packet(AVFormatContext *fmt_ctx,
+                              const AVCodecContext *codec_ctx,
+                              const AVStream *video_stream, AVPacket *pkt) {
+  if (codec_ctx->codec_id == AV_CODEC_ID_VP9 && !drop_vp9_codec_config(pkt)) {
+    LOGE(LOG_TAG, "%s returned a packet that is not a VP9 frame",
+         codec_ctx->codec->name);
+    av_packet_unref(pkt);
+    return EXPORT_ERROR_FRAME_PROCESSING_FAILED;
+  }
+  // time_base is one frame. Without a duration the last frame has no length and
+  // players leave it out.
+  if (pkt->duration == 0)
+    pkt->duration = 1;
+  pkt->stream_index = video_stream->index;
+  av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
+  pkt->pos = -1;
+  const int ret = av_interleaved_write_frame(fmt_ctx, pkt);
+  av_packet_unref(pkt);
+  return ret < 0 ? EXPORT_ERROR_IO : EXPORT_SUCCESS;
+}
+
+// Drains the encoder and writes the trailer. MOV/MP4 keep their index in the
+// trailer, so the file is unplayable if any of this fails.
+static int finish_container(AVFormatContext *fmt_ctx, AVCodecContext *codec_ctx,
+                            AVStream *video_stream, AVPacket *pkt) {
+  if (avcodec_send_frame(codec_ctx, nullptr) < 0)
+    return EXPORT_ERROR_FRAME_PROCESSING_FAILED;
+  while (true) {
+    const int enc_ret = avcodec_receive_packet(codec_ctx, pkt);
+    if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF)
+      break;
+    if (enc_ret < 0)
+      return EXPORT_ERROR_FRAME_PROCESSING_FAILED;
+    const int write_ret =
+        write_video_packet(fmt_ctx, codec_ctx, video_stream, pkt);
+    if (write_ret != EXPORT_SUCCESS)
+      return write_ret;
+  }
+  return av_write_trailer(fmt_ctx) < 0 ? EXPORT_ERROR_IO : EXPORT_SUCCESS;
 }
 
 int export_image_sequence(mlvObject_t *video, const export_options_t &options,
@@ -238,19 +314,19 @@ int export_image_sequence(mlvObject_t *video, const export_options_t &options,
       }
 
       // Write packet data directly to file descriptor (bypass muxer!)
-      ssize_t written = write(fd, pkt->data, pkt->size);
-      if (written != pkt->size) {
-        LOGE(LOG_TAG,
-             "Failed to write image data for frame %d: wrote %zd of %d bytes, "
-             "errno=%d (%s)",
-             i, written, pkt->size, errno, strerror(errno));
-        ret = -1;
+      if (write_fully(fd, pkt->data, pkt->size) < 0) {
+        LOGE(LOG_TAG, "Failed to write image data for frame %d", i);
+        ret = EXPORT_ERROR_IO;
       }
       av_packet_unref(pkt);
       break; // For image codecs, there's only one packet per frame
     }
 
-    close(fd);
+    if (close(fd) != 0 && ret == 0) {
+      LOGE(LOG_TAG, "Failed to close image file for frame %d, errno=%d (%s)", i,
+           errno, strerror(errno));
+      ret = EXPORT_ERROR_IO;
+    }
 
     if (ret != 0) {
       break;
@@ -378,8 +454,7 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
     cleanup_audio_transcode(audio_transcode_ctx);
     avcodec_free_context(&codec_ctx);
     avformat_free_context(fmt_ctx);
-    free_fd_io(io);
-    return ret;
+    return free_fd_io(io) < 0 ? EXPORT_ERROR_IO : ret;
   }
 
   if (audio_transcode_ctx.input_ctx) {
@@ -497,9 +572,10 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
 
     while (true) {
       enc_ret = avcodec_receive_packet(codec_ctx, pkt);
-      if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF) {
+      if (enc_ret == AVERROR(EAGAIN)) {
         break;
       }
+      // Includes AVERROR_EOF: ending before the flush means frames are lost.
       if (enc_ret < 0) {
         char errbuf[AV_ERROR_MAX_STRING_SIZE];
         av_strerror(enc_ret, errbuf, sizeof(errbuf));
@@ -511,15 +587,9 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
         break;
       }
 
-      pkt->stream_index = video_stream->index;
-      av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-      pkt->pos = -1;
-      if (av_interleaved_write_frame(fmt_ctx, pkt) < 0) {
-        ret = EXPORT_ERROR_IO;
-        av_packet_unref(pkt);
+      ret = write_video_packet(fmt_ctx, codec_ctx, video_stream, pkt);
+      if (ret != EXPORT_SUCCESS)
         break;
-      }
-      av_packet_unref(pkt);
     }
     if (ret != EXPORT_SUCCESS)
       break;
@@ -531,20 +601,7 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
 
   // Flush
   if (ret == EXPORT_SUCCESS) {
-    avcodec_send_frame(codec_ctx, nullptr);
-    while (true) {
-      int enc_ret = avcodec_receive_packet(codec_ctx, pkt);
-      if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF)
-        break;
-      if (enc_ret < 0)
-        break;
-      pkt->stream_index = video_stream->index;
-      av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-      pkt->pos = -1;
-      av_interleaved_write_frame(fmt_ctx, pkt);
-      av_packet_unref(pkt);
-    }
-    av_write_trailer(fmt_ctx);
+    ret = finish_container(fmt_ctx, codec_ctx, video_stream, pkt);
   }
 
   av_packet_free(&pkt); // Free the shared packet
@@ -555,7 +612,8 @@ int export_video_container(mlvObject_t *video, const export_options_t &options,
   cleanup_audio_copy(audio_ctx);
   avcodec_free_context(&codec_ctx);
   avformat_free_context(fmt_ctx);
-  free_fd_io(io);
+  if (free_fd_io(io) < 0 && ret != EXPORT_CANCELLED)
+    ret = EXPORT_ERROR_IO;
 
   return ret;
 }
@@ -679,8 +737,7 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
     cleanup_audio_transcode(audio_transcode_ctx);
     avcodec_free_context(&codec_ctx);
     avformat_free_context(fmt_ctx);
-    free_fd_io(io);
-    return ret;
+    return free_fd_io(io) < 0 ? EXPORT_ERROR_IO : ret;
   }
 
   if (audio_transcode_ctx.input_ctx) {
@@ -797,9 +854,10 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
 
     while (true) {
       enc_ret = avcodec_receive_packet(codec_ctx, pkt);
-      if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF) {
+      if (enc_ret == AVERROR(EAGAIN)) {
         break;
       }
+      // Includes AVERROR_EOF: ending before the flush means frames are lost.
       if (enc_ret < 0) {
         char errbuf[AV_ERROR_MAX_STRING_SIZE];
         av_strerror(enc_ret, errbuf, sizeof(errbuf));
@@ -811,15 +869,9 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
         break;
       }
 
-      pkt->stream_index = video_stream->index;
-      av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-      pkt->pos = -1;
-      if (av_interleaved_write_frame(fmt_ctx, pkt) < 0) {
-        ret = EXPORT_ERROR_IO;
-        av_packet_unref(pkt);
+      ret = write_video_packet(fmt_ctx, codec_ctx, video_stream, pkt);
+      if (ret != EXPORT_SUCCESS)
         break;
-      }
-      av_packet_unref(pkt);
     }
     if (ret != EXPORT_SUCCESS)
       break;
@@ -831,20 +883,7 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
 
   // Flush encoder
   if (ret == EXPORT_SUCCESS) {
-    avcodec_send_frame(codec_ctx, nullptr);
-    while (true) {
-      int enc_ret = avcodec_receive_packet(codec_ctx, pkt);
-      if (enc_ret == AVERROR(EAGAIN) || enc_ret == AVERROR_EOF)
-        break;
-      if (enc_ret < 0)
-        break;
-      pkt->stream_index = video_stream->index;
-      av_packet_rescale_ts(pkt, codec_ctx->time_base, video_stream->time_base);
-      pkt->pos = -1;
-      av_interleaved_write_frame(fmt_ctx, pkt);
-      av_packet_unref(pkt);
-    }
-    av_write_trailer(fmt_ctx);
+    ret = finish_container(fmt_ctx, codec_ctx, video_stream, pkt);
   }
 
   av_packet_free(&pkt);
@@ -857,7 +896,8 @@ int export_video_container_batch(BatchExportContext &batch_ctx,
   // we need to free it here since each file needs its own context
   avcodec_free_context(&codec_ctx);
   avformat_free_context(fmt_ctx);
-  free_fd_io(io);
+  if (free_fd_io(io) < 0 && ret != EXPORT_CANCELLED)
+    ret = EXPORT_ERROR_IO;
 
   return ret;
 }
