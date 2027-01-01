@@ -135,7 +135,7 @@ class RawCorrectionSettingsDualIsoTest {
     }
 
     @Test
-    fun externalDarkFramePreviewDoesNotBakeAutomaticValuesIntoExport() {
+    fun externalDarkFrameExportReusesResolvedPreviewValues() {
         val resolved = RawCorrectionSettings(
             dualIso = DualIsoSettingsContract.MODE_HQ,
             darkFrameEnabled = 1,
@@ -146,13 +146,11 @@ class RawCorrectionSettingsDualIsoTest {
             floatArrayOf(1f, 3f, 2f, -2.345f, 37f)
         )
 
-        assertEquals(0, resolved.darkFrameEnabled)
-        assertEquals(DualIsoSettingsContract.PATTERN_AUTO, resolved.dualIsoPattern)
-        assertEquals(DualIsoSettingsContract.EV_AUTO, resolved.dualIsoEvCorrection)
-        assertEquals(
-            DualIsoSettingsContract.BLACK_DELTA_AUTO,
-            resolved.dualIsoBlackDelta
-        )
+        assertEquals(1, resolved.darkFrameEnabled)
+        assertEquals("content://dark-frame", resolved.darkFrameUri)
+        assertEquals(3, resolved.dualIsoPattern)
+        assertEquals(-2.345f, resolved.dualIsoEvCorrection)
+        assertEquals(37, resolved.dualIsoBlackDelta)
     }
 
     @Test
@@ -165,7 +163,7 @@ class RawCorrectionSettingsDualIsoTest {
             dualIsoBlackDelta = 7
         ).normalizedForExport()
 
-        assertEquals(0, normalized.darkFrameEnabled)
+        assertEquals(1, normalized.darkFrameEnabled)
         assertEquals(2, normalized.dualIsoPattern)
         assertEquals(-4f, normalized.dualIsoEvCorrection)
         assertEquals(7, normalized.dualIsoBlackDelta)

@@ -15,7 +15,7 @@ struct color_grading_options_t {
     float exposure = 0.0f;
     int contrast = 0;
     int pivot = 75;
-    int temperature = 6500;
+    int temperature = 6500;             // Kelvin; -1=Read from the clip
     int tint = 0;
     int saturation = 0;
     int vibrance = 0;

@@ -80,8 +80,8 @@ int available_export_dark_frame_mode(mlvObject_t *video, int requested_mode) {
   if (mode == DF_EXT &&
       (video->llrawproc->dark_frame_data == nullptr ||
        video->llrawproc->dark_frame_data_source != DF_EXT)) {
-    /* A display name is not a reopenable SAF source. Never tell Dual ISO that
-     * subtraction happened when this export object has no decoded frame. */
+    /* Never tell Dual ISO that subtraction happened when this export object
+     * has no decoded frame. */
     return DF_OFF;
   }
   if (mode == DF_INT && video->DARK.blockType[0] == '\0') {
@@ -181,8 +181,11 @@ void apply_raw_correction(mlvObject_t *video,
   llrpSetVerticalStripeMode(video, opts.vertical_stripes);
 
   // Focus pixels
-  llrpSetFocusPixelMode(video, opts.focus_pixels);
-  if (opts.focus_pixels > 0) {
+  const int focus_pixels = opts.focus_pixels < 0
+                               ? llrpDetectFocusDotFixMode(video)
+                               : opts.focus_pixels;
+  llrpSetFocusPixelMode(video, focus_pixels);
+  if (focus_pixels > 0) {
     llrpSetFocusPixelInterpolationMethod(video, opts.fpi_method);
   }
 
@@ -206,8 +209,8 @@ void apply_raw_correction(mlvObject_t *video,
   // so the receipt's finalized Dual ISO values remain authoritative.
   llrpSetDarkFrameMode(
       video, available_export_dark_frame_mode(video, opts.dark_frame_enabled));
-  // Note: An external dark-frame path must be supplied through the dedicated
-  // SAF descriptor flow; dark_frame_file_name is display metadata only here.
+  // The external frame itself is loaded from dark_frame_fd before the export
+  // starts; dark_frame_file_name is display metadata only here.
 
   // Apply the complete upstream Dual ISO strategy in one transaction.  Mode 2
   // existed in older Android receipts as "Preview" even though upstream no
@@ -284,7 +287,10 @@ void apply_color_grading(mlvObject_t *video,
   }
 
   // Gamut and camera-matrix mode both affect the WB-derived matrices.
-  desktop_processing::setWhiteBalance(processing, opts.temperature, opts.tint);
+  desktop_processing::setWhiteBalance(
+      processing,
+      opts.temperature < 0 ? initialWhiteBalanceKelvin(video) : opts.temperature,
+      opts.tint);
 
   // 5. EXR mode (Cyan Highlight Fix)
   if (opts.exr_mode) {

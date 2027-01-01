@@ -11,7 +11,7 @@
 struct raw_correction_options_t {
     bool enabled = true;
     int vertical_stripes = 0;         // 0=Off, 1=Normal, 2=Force
-    int focus_pixels = 0;             // 0=Off, 1=On, 2=CropRec
+    int focus_pixels = 0;             // -1=Detect from camera, 0=Off, 1=On, 2=CropRec
     int fpi_method = 0;               // Focus pixel interpolation method
     int bad_pixels = 0;               // 0=Off, 1=Auto, 2=Force, 3=Map
     int bps_method = 0;               // Bad pixel search method

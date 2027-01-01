@@ -129,6 +129,7 @@ struct export_options_t {
 
   // Raw correction settings (full struct from Kotlin)
   raw_correction_options_t raw_correction;
+  int dark_frame_fd = -1; // External dark frame, borrowed; -1 = none
 
   // Color grading settings (full struct from Kotlin)
   color_grading_options_t color_grading;

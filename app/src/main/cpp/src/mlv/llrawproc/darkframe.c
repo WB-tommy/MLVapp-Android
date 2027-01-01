@@ -40,6 +40,13 @@ static uint64_t file_set_pos(FILE *stream, uint64_t offset, int whence)
 #endif
 }
 
+/* Size of a packed frame. dng_unpack_image_bits() reads this much and up to
+ * 4 bytes more, whatever block size the file claims. */
+static uint64_t df_packed_frame_size(uint32_t width, uint32_t height, uint32_t bpp)
+{
+    return ((uint64_t)width * height * bpp + 7) / 8;
+}
+
 /* unload the darkframe mlv */
 static void df_unload( mlvObject_t* df_mlv )
 {
@@ -149,6 +156,18 @@ static int df_load_ext(mlvObject_t * video, char * error_message)
         df_unload( &df_mlv );
         return 1;
     }
+    /* if frame data is too short for the resolution */
+    if( df_mlv.video_index[0].frame_size < df_packed_frame_size(df_mlv.RAWI.xRes, df_mlv.RAWI.yRes, df_mlv.RAWI.raw_info.bits_per_pixel) )
+    {
+        sprintf(err_msg, "Dark frame data is incomplete:\n\n%s", video->llrawproc->dark_frame_filename);
+#ifndef STDOUT_SILENT
+        printf("DF: %s\n", err_msg);
+#endif
+        if(error_message != NULL) strcpy(error_message, err_msg);
+        /* Close darkframe MLV */
+        df_unload( &df_mlv );
+        return 1;
+    }
     /* if MLV has more than one frame just show the warning */
     if( df_mlv.MLVI.videoFrameCount > 1 )
     {
@@ -160,7 +179,7 @@ static int df_load_ext(mlvObject_t * video, char * error_message)
     }
 
     /* Allocate dark frame data buffer */
-    uint8_t * df_packed_buf = calloc(df_mlv.video_index[0].frame_size, 1);
+    uint8_t * df_packed_buf = calloc((size_t)df_mlv.video_index[0].frame_size + 4, 1);
     if(!df_packed_buf)
     {
         sprintf(err_msg, "Packed buffer allocation error");
@@ -249,7 +268,8 @@ static int df_load_int(mlvObject_t * video)
     }
     /* Allocate dark frame data buffer */
     size_t df_packed_size = video->DARK.blockSize - sizeof(mlv_dark_hdr_t);
-    uint8_t * df_packed_buf = calloc(df_packed_size, 1);
+    if(df_packed_size < df_packed_frame_size(video->DARK.xRes, video->DARK.yRes, video->DARK.bits_per_pixel)) return 1;
+    uint8_t * df_packed_buf = calloc(df_packed_size + 4, 1);
     if(!df_packed_buf)
     {
 #ifndef STDOUT_SILENT

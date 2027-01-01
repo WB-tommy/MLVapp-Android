@@ -1,4 +1,5 @@
 extern "C" {
+#include "../../src/mlv/llrawproc/llrawproc.h"
 #include "../../src/mlv/mlv_object.h"
 #include "../../src/mlv/video_mlv.h"
 #include "../../src/processing/raw_processing.h"
@@ -11,6 +12,7 @@ extern "C" {
 #include <cstring>
 #include <jni.h>
 #include <string>
+#include <unistd.h>
 
 static JavaVM *g_vm = nullptr;
 static jobject g_progress_listener = nullptr;
@@ -272,6 +274,7 @@ export_options_t parse_export_options(JNIEnv *env, jobject exportOptions) {
       env->GetObjectField(exportOptions, rawCorrectionField);
   parse_raw_correction(env, rawCorrectionObj, options.raw_correction);
   env->DeleteLocalRef(rawCorrectionObj);
+  options.dark_frame_fd = get_int_field(env, exportOptions, cls, "darkFrameFd");
 
   // Color grading settings (full object)
   jfieldID colorGradingField = env->GetFieldID(
@@ -437,6 +440,21 @@ static int acquire_audio_fd(void *, const char *relative_name) {
   return fd;
 }
 
+// Loads the dark frame the way the preview's setDarkFrameFile does.
+// apply_raw_correction switches the mode on once the frame is decoded.
+static bool load_external_dark_frame(mlvObject_t *video, int fd) {
+  // llrawproc closes the descriptor it is given, so hand it a duplicate.
+  video->llrawproc->dark_frame_fds[0] = dup(fd);
+  char file_name[1] = "";
+  char error[256] = {};
+  if (llrpValidateExtDarkFrame(video, file_name, error) == 0) {
+    return true;
+  }
+  __android_log_print(ANDROID_LOG_ERROR, "ExportHandler",
+                      "Could not load the external dark frame: %s", error);
+  return false;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
     JNIEnv *env, jobject /* thiz */, jlong cacheSize, jint cores,
@@ -491,19 +509,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
 
   setMlvProcessing(video, video->processing);
   disableMlvCaching(video);
-  const int focusMode = llrpDetectFocusDotFixMode(video);
-  if (focusMode != 0) {
-    // Sync the options struct so it isn't overridden by apply_raw_correction
-    options.raw_correction.focus_pixels = focusMode;
-    options.raw_correction.enabled = true;
-
-    llrpSetFixRawMode(video, 1);
-    llrpSetFocusPixelMode(video, focusMode);
-    llrpResetFpmStatus(video);
-    llrpResetBpmStatus(video);
-    resetMlvCache(video);
-    resetMlvCachedFrame(video);
-  }
 
   export_fd_provider_t provider = {};
   if (g_file_provider) {
@@ -516,7 +521,11 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
     provider.ctx = nullptr;
   }
 
-  int result = startExportJob(video, options, provider, progress_callback);
+  int result = EXPORT_ERROR_DARK_FRAME;
+  if (options.dark_frame_fd < 0 ||
+      load_external_dark_frame(video, options.dark_frame_fd)) {
+    result = startExportJob(video, options, provider, progress_callback);
+  }
 
   // Free the clip first: freeMlvObject() stops cache threads that read processing.
   processingObject_t *processing = video->processing;
@@ -577,6 +586,10 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportHandler(
         break;
       case EXPORT_ERROR_FRAME_PROCESSING_FAILED:
         errorMessage = "Export failed: Error processing video frames.";
+        break;
+      case EXPORT_ERROR_DARK_FRAME:
+        errorMessage = "Export failed: The external dark frame could not be "
+                       "read or does not match the clip.";
         break;
       default:
         errorMessage =
@@ -689,19 +702,6 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_exportBatchHandler(
     if (video) {
       setMlvProcessing(video, video->processing);
       disableMlvCaching(video);
-      const int focusMode = llrpDetectFocusDotFixMode(video);
-      if (focusMode != 0) {
-        // Sync the per-clip options struct so it isn't overridden by apply_raw_correction
-        clipOptions.raw_correction.focus_pixels = focusMode;
-        clipOptions.raw_correction.enabled = true;
-
-        llrpSetFixRawMode(video, 1);
-        llrpSetFocusPixelMode(video, focusMode);
-        llrpResetFpmStatus(video);
-        llrpResetBpmStatus(video);
-        resetMlvCache(video);
-        resetMlvCachedFrame(video);
-      }
 
       export_fd_provider_t provider = {};
       if (g_file_provider) {

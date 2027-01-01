@@ -53,6 +53,8 @@ data class ExportOptions(
     val antiAliasing: Boolean = false,
     // Raw correction settings (full object from grading)
     val rawCorrection: RawCorrectionSettings = RawCorrectionSettings(),
+    // Open descriptor of the external dark frame, -1 = none. The caller closes it.
+    val darkFrameFd: Int = -1,
     // Color grading settings (exposure, WB, profile, etc.)
     val colorGrading: ColorGradingSettings = ColorGradingSettings(),
     // Cut In / Cut Out (1-based frame numbers; cutOut=0 means "not set" / last frame)

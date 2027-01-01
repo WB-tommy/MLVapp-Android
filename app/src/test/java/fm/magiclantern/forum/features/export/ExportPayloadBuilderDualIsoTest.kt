@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.colorspace.ColorSpace
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import fm.magiclantern.forum.domain.model.ClipGradingData
 import fm.magiclantern.forum.domain.model.ClipPreview
+import fm.magiclantern.forum.domain.model.ColorGradingSettings
 import fm.magiclantern.forum.domain.model.DualIsoSettingsContract
 import fm.magiclantern.forum.domain.model.RawCorrectionSettings
 import org.junit.Assert.assertEquals
@@ -104,7 +105,39 @@ class ExportPayloadBuilderDualIsoTest {
     }
 
     @Test
-    fun `external dark frame is not advertised to fresh export handle`() {
+    fun `focus pixel choice is kept and only never opened clips are detected`() {
+        fun export(grading: Map<Long, ClipGradingData>) = ExportPayloadBuilder.build(
+            clips = listOf(clip(guid = 15L)),
+            gradingSnapshot = grading
+        ).single().rawCorrection
+
+        for (mode in 0..2) {
+            val chosen = RawCorrectionSettings(enabled = mode != 1, focusPixels = mode)
+            val raw = export(mapOf(15L to ClipGradingData(rawCorrection = chosen)))
+            assertEquals(mode, raw.focusPixels)
+            assertEquals(chosen.enabled, raw.enabled)
+        }
+        assertEquals(-1, export(emptyMap()).focusPixels)
+        assertTrue(export(emptyMap()).enabled)
+    }
+
+    @Test
+    fun `white balance choice is kept and only never opened clips read it from the file`() {
+        fun export(grading: Map<Long, ClipGradingData>) = ExportPayloadBuilder.build(
+            clips = listOf(clip(guid = 16L)),
+            gradingSnapshot = grading
+        ).single().colorGrading
+
+        // 6500 is also the class default, so it must not be mistaken for "no choice".
+        for (kelvin in listOf(3200, 6500)) {
+            val chosen = ColorGradingSettings(temperature = kelvin, tint = 5)
+            assertEquals(chosen, export(mapOf(16L to ClipGradingData(colorGrading = chosen))))
+        }
+        assertEquals(ColorGradingSettings(temperature = -1), export(emptyMap()))
+    }
+
+    @Test
+    fun `external dark frame reaches the export payload`() {
         val grading = ClipGradingData(
             rawCorrection = RawCorrectionSettings(
                 dualIso = DualIsoSettingsContract.MODE_HQ,
@@ -118,7 +151,8 @@ class ExportPayloadBuilderDualIsoTest {
             gradingSnapshot = mapOf(14L to grading)
         ).single().rawCorrection
 
-        assertEquals(0, raw.darkFrameEnabled)
+        assertEquals(1, raw.darkFrameEnabled)
+        assertEquals("content://dark-frame", raw.darkFrameUri)
         assertEquals(DualIsoSettingsContract.EV_AUTO, raw.dualIsoEvCorrection)
         assertEquals(DualIsoSettingsContract.BLACK_DELTA_AUTO, raw.dualIsoBlackDelta)
     }

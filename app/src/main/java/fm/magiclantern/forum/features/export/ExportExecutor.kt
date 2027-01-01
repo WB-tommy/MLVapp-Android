@@ -141,17 +141,19 @@ class ExportExecutor(
         val provider = ExportFdProvider(contentResolver, clipOutputDir)
 
         try {
-            val clipFds = openClipDescriptors(clip)
-            nativeExportEngine.export(
-                memSize = cacheSizeMiB,
-                cpuCores = cpuCores,
-                clipFds = clipFds,
-                options = exportOptions,
-                progressListener = ProgressListener { progress ->
-                    reportProgress(index, totalClips, clipName, progress)
-                },
-                fileProvider = provider
-            )
+            openExternalDarkFrame(clip.rawCorrection).use { darkFrame ->
+                val clipFds = openClipDescriptors(clip)
+                nativeExportEngine.export(
+                    memSize = cacheSizeMiB,
+                    cpuCores = cpuCores,
+                    clipFds = clipFds,
+                    options = exportOptions.copy(darkFrameFd = darkFrame?.fd ?: -1),
+                    progressListener = ProgressListener { progress ->
+                        reportProgress(index, totalClips, clipName, progress)
+                    },
+                    fileProvider = provider
+                )
+            }
             coroutineContext.ensureActive()
             if (!provider.hasCreatedDocuments()) {
                 throw IllegalStateException("Export produced no output for $clipName")
@@ -250,6 +252,19 @@ class ExportExecutor(
 
     private fun resolveClipName(uri: Uri): String? =
         DocumentFile.fromSingleUri(context, uri)?.name
+
+    /** Fails instead of exporting without the dark frame, which would not match the preview. */
+    private fun openExternalDarkFrame(raw: RawCorrectionSettings): ParcelFileDescriptor? {
+        if (!raw.enabled || raw.darkFrameEnabled != 1) return null
+        return runCatching {
+            contentResolver.openFileDescriptor(Uri.parse(raw.darkFrameUri), "r")
+        }.onFailure { throwable ->
+            Log.e(TAG, "Unable to open dark frame ${raw.darkFrameUri}", throwable)
+        }.getOrNull() ?: throw IllegalStateException(
+            "Unable to open the dark frame ${raw.darkFrameFileName}. " +
+                "Choose it again or turn it off."
+        )
+    }
 
     private suspend fun openClipDescriptors(clip: ExportClipPayload): IntArray {
         if (clip.uris.isEmpty()) {

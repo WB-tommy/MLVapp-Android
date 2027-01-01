@@ -430,9 +430,7 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
                 hasAudio ? static_cast<int>(getMlvSampleRate(nativeClip)) : 0;
         const int blackLevel = static_cast<int>(getMlvBlackLevel(nativeClip));
         const int whiteLevel = static_cast<int>(getMlvWhiteLevel(nativeClip));
-        const int whiteBalanceKelvin =
-                getMlvWbKelvin(nativeClip) > 0 ? static_cast<int>(getMlvWbKelvin(nativeClip))
-                                               : 6500;
+        const int whiteBalanceKelvin = initialWhiteBalanceKelvin(nativeClip);
         const int whiteBalanceTint = nativeClip->processing ? static_cast<int>(
                 nativeClip->processing->wb_tint * 10.0f) : 0;
 

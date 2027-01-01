@@ -131,7 +131,7 @@ fun FloatArray?.resolvedDualIsoValues(): ResolvedDualIsoValues? {
 data class RawCorrectionSettings(
     val enabled: Boolean = true,              // rawFixesEnabled
     val verticalStripes: Int = 0,             // 0=Off, 1=Normal, 2=Force
-    val focusPixels: Int = 0,                 // 0=Off, 1=On, 2=CropRec
+    val focusPixels: Int = 0,                 // 0=Off, 1=On, 2=CropRec; export only: -1=Detect
     val fpiMethod: Int = 0,                   // Focus pixel interpolation method
     val badPixels: Int = 0,                   // 0=Off, 1=Auto, 2=Force, 3=Map
     val bpsMethod: Int = 0,                   // Bad pixel search method
@@ -204,20 +204,14 @@ fun RawCorrectionSettings.normalizedDualIso(): RawCorrectionSettings {
 }
 
 /**
- * Normalize settings for a fresh export decoder. External dark-frame data is
- * owned by the preview handle and is not available to the export handle, so it
- * must not be advertised as active there. Automatic Dual ISO sentinels remain
- * automatic and will be resolved again by the export decoder.
+ * Normalize settings for a fresh export decoder. Automatic Dual ISO sentinels
+ * remain automatic and will be resolved again by the export decoder.
  */
 fun RawCorrectionSettings.normalizedForExport(): RawCorrectionSettings {
     val normalized = normalizedDualIso()
-    return if (normalized.darkFrameEnabled == 1) {
-        normalized.copy(darkFrameEnabled = 0)
-    } else {
-        normalized.copy(
-            darkFrameEnabled = if (normalized.darkFrameEnabled == 2) 2 else 0
-        )
-    }
+    return normalized.copy(
+        darkFrameEnabled = normalized.darkFrameEnabled.takeIf { it in 0..2 } ?: 0
+    )
 }
 
 /** Apply the upstream force transition and re-arm all dependent auto values. */
@@ -280,10 +274,6 @@ fun RawCorrectionSettings.withResolvedDualIsoState(
     val normalized = normalizedForExport()
     if (normalized.dualIso != DualIsoSettingsContract.MODE_HQ) return normalized
 
-    // The preview result includes subtraction unavailable to the fresh export
-    // handle. Re-run every automatic value after normalizing DF_EXT to Off.
-    if (darkFrameEnabled == 1) return normalized
-
     val resolved = snapshot.resolvedDualIsoValues() ?: return normalized
 
     val resolvedPattern = if (
@@ -323,7 +313,7 @@ data class ColorGradingSettings(
     val exposure: Float = 0f,                 // Exposure stops (-4.0 to 4.0)
     val contrast: Int = 0,                    // Contrast (-100 to 100)
     val pivot: Int = 75,                      // Contrast pivot (0-100)
-    val temperature: Int = 6500,              // White balance kelvin (2000-10000)
+    val temperature: Int = 6500,              // White balance kelvin (2000-10000); export only: -1=From file
     val tint: Int = 0,                        // Tint (-100 to 100)
     val saturation: Int = 0,                  // Saturation (-100 to 100)
     val vibrance: Int = 0,                    // Vibrance (-100 to 100)
