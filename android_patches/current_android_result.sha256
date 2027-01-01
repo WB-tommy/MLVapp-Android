@@ -93,7 +93,7 @@ a443c7f6477fa15aa9f2f4d0fa42f50f7357528dc022489c8b6e346631218933  app/src/main/c
 34639e1691e49c365db2ae275bd25fc7d2eacdfabb2498a5d761d65d9f04f6d9  app/src/main/cpp/src/mlv/liblj92/lj92.c
 69fac7d7e767ed01a7c90e894588b55c2b835752581063a695eb1c94e2a3d324  app/src/main/cpp/src/mlv/liblj92/lj92.h
 0a7e295667d89e56ced4551b91cdec7777fe62638f62a9771d0f46c083eab59d  app/src/main/cpp/src/mlv/llrawproc/chroma_smooth.c
-9c1a5d43bdc4079cbfb014e17c8d965269780ab562bf3ccaa76703e66dd2f877  app/src/main/cpp/src/mlv/llrawproc/darkframe.c
+0a41ed9561961bc071a869b53af3c4597150aefc71975c909ef014f68068a9ec  app/src/main/cpp/src/mlv/llrawproc/darkframe.c
 59bf786ad0c8634b186d8401559032713527ec96e5320fd2e14fc8bb57de24b1  app/src/main/cpp/src/mlv/llrawproc/darkframe.h
 9e278686d6ee0fe913746a73d79bc821e0f07dfaad4354de3bfd348066d06c0e  app/src/main/cpp/src/mlv/llrawproc/dualiso.c
 84d0b76d6abb130e1f88309986ce2004b65ed31fe821b435ee3686a2dfd07386  app/src/main/cpp/src/mlv/llrawproc/dualiso.h
@@ -127,7 +127,7 @@ b325a95dfe43e6119a074e594b8be12cfa4ec5f40a123dd54ce77339b4074464  app/src/main/c
 6d604efe28a24d714ae2257c32b54c63badb5dda7f4e0f385e6af34245dfd056  app/src/main/cpp/src/mlv/mlv.h
 8df00390760e57c1215ccc5fb760d30555afee3f2c907f48e0049936f0c3e4c3  app/src/main/cpp/src/mlv/mlv_object.h
 71701a10631d82c9491972991c69ee61165c0f0245c6580c6774e70ad0ad948c  app/src/main/cpp/src/mlv/raw.h
-d832d0e364d5770d81bad3e5a35ce42cc481497aad1fa61a71c9f1ace05be52e  app/src/main/cpp/src/mlv/video_mlv.c
+ea44621da532db434084297e4130b540605aad7e67fecca390257898ab7ddca7  app/src/main/cpp/src/mlv/video_mlv.c
 df935d2516488adc6a707f765c136d873c9c47b672609781f6849f7b51dd7afd  app/src/main/cpp/src/mlv/video_mlv.h
 75232dce4c6a5aae729a03e37a9f1e80f188de61282a499674ae771ba6436141  app/src/main/cpp/src/mlv/video_mlv_misc.c
 5968794d3a0a9b441f0cb7ff260c80271e6d9c04878ca00012acf8794f5da2d4  app/src/main/cpp/src/mlv_include.h
