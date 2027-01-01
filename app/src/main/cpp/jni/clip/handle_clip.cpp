@@ -13,6 +13,7 @@
 #include <cstring>
 #include <strings.h>
 #include <unistd.h>
+#include <utility>
 
 namespace {
     constexpr const char *kJniTag = "MLVApp-JNI";
@@ -491,8 +492,8 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_openClip(
 JNIEXPORT jlongArray JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_getVideoFrameTimestamps(
         JNIEnv *env, jobject /* this */, jlong handle) {
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    auto *nativeClip = wrapper->mlv_object;
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
     if (!nativeClip || nativeClip->frames == 0 ||
         nativeClip->video_index == nullptr) {
         return nullptr;
@@ -592,22 +593,32 @@ Java_fm_magiclantern_forum_nativeInterface_NativeLib_closeClip(
         return;
     }
     auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    if (wrapper->mlv_object) {
-        freeMlvObject(wrapper->mlv_object);
+    mlvObject_t *nativeClip = nullptr;
+    uint16_t *processingBuffer = nullptr;
+    {
+        // Waits for in-flight users, then hides the clip from later ones.
+        std::lock_guard<std::mutex> renderLock(wrapper->render_mutex);
+        std::lock_guard<std::shared_mutex> lifetimeLock(wrapper->lifetime_mutex);
+        nativeClip = std::exchange(wrapper->mlv_object, nullptr);
+        processingBuffer = std::exchange(wrapper->processing_buffer_16bit, nullptr);
     }
-    delete[] wrapper->processing_buffer_16bit;
-    delete wrapper;
+    // Nobody can reach the clip any more, so free it without blocking callers.
+    if (nativeClip) {
+        freeClipAndProcessing(nativeClip);
+    }
+    delete[] processingBuffer;
+    // shortcut: keeps the empty wrapper (a few hundred bytes per opened clip) so
+    // stale handles stay valid; use a handle table if that ever matters.
 }
 
 JNIEXPORT void JNICALL
 Java_fm_magiclantern_forum_nativeInterface_NativeLib_setDebayerMode(
         JNIEnv *env, jobject /* this */, jlong handle, jint mode) {
-    if (handle == 0) {
+    const ClipReadLock guard(handle);
+    auto *nativeClip = guard.clip;
+    if (!nativeClip) {
         return;
     }
-
-    auto *wrapper = reinterpret_cast<JniClipWrapper *>(handle);
-    auto *nativeClip = wrapper->mlv_object;
 
     switch (mode) {
         case 0:

@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import fm.magiclantern.forum.FocusPixelManager
+import fm.magiclantern.forum.data.ClipMetaData
 import fm.magiclantern.forum.domain.model.ClipPreview
 import fm.magiclantern.forum.domain.model.RawCorrectionSettings
 import fm.magiclantern.forum.features.settings.viewmodel.SettingsRepository
@@ -33,14 +34,14 @@ import javax.inject.Singleton
  * This is a singleton managed by Hilt to ensure consistent state across the app.
  */
 @Singleton
-class ClipRepository @Inject constructor(
+open class ClipRepository @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val settingsRepository: SettingsRepository
 ) {
     private val contentResolver: ContentResolver = appContext.contentResolver
     private val focusPixelManager: FocusPixelManager = FocusPixelManager
 
-    suspend fun prepareClipFile(
+    open suspend fun prepareClipFile(
         uri: Uri,
         cacheSizeMiB: Long,
         cpuCores: Int
@@ -106,12 +107,28 @@ class ClipRepository @Inject constructor(
     /**
      * Load clip from a ClipPreview and return full ClipDetails with domain models.
      * This is the preferred method for new code - returns domain types directly.
+     *
+     * [onClipOpened] gets the native handle as soon as it exists, so the caller can
+     * close it if this call fails or is cancelled and never returns it.
      */
     suspend fun loadClipAsDetails(
         preview: ClipPreview,
         cacheSizeMiB: Long,
-        cpuCores: Int
+        cpuCores: Int,
+        onClipOpened: (Long) -> Unit
     ): ClipDetailsLoadResult = withContext(Dispatchers.IO) {
+        val nativeMetadata = openNativeClip(preview, cacheSizeMiB, cpuCores)
+            ?: return@withContext ClipDetailsLoadResult(null, null)
+        onClipOpened(nativeMetadata.nativeHandle)
+        describeClip(preview, nativeMetadata)
+    }
+
+    // Open for tests, like describeClip: both need the native library.
+    protected open fun openNativeClip(
+        preview: ClipPreview,
+        cacheSizeMiB: Long,
+        cpuCores: Int
+    ): ClipMetaData? {
         val sortedUrisAndNames =
             preview.uris.zip(preview.fileNames).sortedByMlvFileRole { (_, fileName) -> fileName }
 
@@ -122,19 +139,24 @@ class ClipRepository @Inject constructor(
         }.toIntArray()
 
         if (fileDescriptors.isEmpty()) {
-            return@withContext ClipDetailsLoadResult(null, null)
+            return null
         }
 
         val primaryFileName = sortedUrisAndNames.firstOrNull()?.second ?: preview.displayName
 
-        val nativeMetadata = NativeLib.openClip(
+        return NativeLib.openClip(
             fileDescriptors,
             primaryFileName,
             cacheSizeMiB,
             cpuCores,
             settingsRepository.experimentalMcrawParallelDecoder.value
         )
+    }
 
+    protected open fun describeClip(
+        preview: ClipPreview,
+        nativeMetadata: ClipMetaData
+    ): ClipDetailsLoadResult {
         val nativeHandle = nativeMetadata.nativeHandle
         val requiredFocusPixelMap = buildFocusPixelRequirementForPreview(
             nativeHandle = nativeHandle,
@@ -234,7 +256,7 @@ class ClipRepository @Inject constructor(
             )
         )
 
-        ClipDetailsLoadResult(
+        return ClipDetailsLoadResult(
             details = clipDetails,
             focusPixelRequirement = requiredFocusPixelMap
         )
@@ -259,7 +281,7 @@ class ClipRepository @Inject constructor(
     fun ensureFocusPixelMap(fileName: String): Boolean =
         focusPixelManager.ensureFocusPixelMap(appContext, fileName)
 
-    suspend fun downloadFocusPixelMap(fileName: String): Boolean =
+    open suspend fun downloadFocusPixelMap(fileName: String): Boolean =
         focusPixelManager.downloadFocusPixelMap(appContext, fileName)
 
     suspend fun downloadFocusPixelMapsForCamera(

@@ -385,6 +385,8 @@ class PlayerViewModel @Inject constructor(
 
     private fun onClipDeactivated() {
         playbackEngine.stop()
+        // Drops the closed clip's handle and releases its audio track.
+        playbackEngine.updateContext(null)
         lastPresentedFrame.value = null
         _currentFrame.value = 0
         _isPlaying.value = false
