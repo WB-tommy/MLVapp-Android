@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -41,11 +42,34 @@ object FocusPixelManager {
         return destination.exists() && destination.length() > 0
     }
 
+    /** Removes partial downloads left by a killed process. Call only while nothing is downloading. */
+    fun deleteStaleDownloads(directory: File) {
+        directory.listFiles()
+            ?.filter { it.name.contains(".fpm.") && it.name.endsWith(".tmp") }
+            ?.forEach { it.delete() }
+    }
+
+    internal fun isSafeMapName(name: String): Boolean =
+        name.isNotBlank() && '/' !in name && '\\' !in name && ".." !in name
+
+    /** [destination] only ever appears complete: a partial download stays in a temp file. */
+    internal fun writeViaTempFile(input: InputStream, destination: File) {
+        val temp = File.createTempFile("${destination.name}.", ".tmp", destination.parentFile)
+        try {
+            temp.outputStream().use { output -> input.copyTo(output) }
+            if (!temp.renameTo(destination)) {
+                throw IOException("Unable to rename ${temp.name} to ${destination.name}")
+            }
+        } finally {
+            temp.delete()
+        }
+    }
+
     suspend fun downloadFocusPixelMap(
         context: Context,
         fileName: String
     ): Boolean {
-        if (fileName.isBlank()) return false
+        if (!isSafeMapName(fileName)) return false
         val destination = File(context.filesDir, fileName)
         val url = "$BASE_URL/$fileName"
         val result = downloadFile(url, destination)
@@ -66,7 +90,7 @@ object FocusPixelManager {
             return DownloadAllResult.INDEX_UNAVAILABLE
         }
         val matchingEntries = entries.filter { entry ->
-            entry.name.uppercase(Locale.ROOT).startsWith(cameraId)
+            isSafeMapName(entry.name) && entry.name.uppercase(Locale.ROOT).startsWith(cameraId)
         }
         if (matchingEntries.isEmpty()) {
             Log.i(TAG, "No focus pixel maps found for camera $cameraId")
@@ -144,18 +168,11 @@ object FocusPixelManager {
                     throw IOException("HTTP $responseCode while downloading $url")
                 }
 
-                connection.inputStream.use { input ->
-                    destination.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
+                connection.inputStream.use { input -> writeViaTempFile(input, destination) }
                 Log.i(TAG, "Downloaded focus pixel map to ${destination.absolutePath}")
                 true
             } catch (ioe: IOException) {
                 Log.w(TAG, "Failed to download focus pixel map from $url", ioe)
-                if (destination.exists()) {
-                    destination.delete()
-                }
                 false
             } finally {
                 connection?.disconnect()
