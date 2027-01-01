@@ -70,6 +70,9 @@ struct mr_ctx_s
 
 };
 
+// Item sizes come from the file. Real metadata is a few KB of JSON.
+#define MR_MAX_METADATA_SIZE (16u * 1024u * 1024u)
+
 static int read_first_frame(mr_ctx_t *ctx);
 
 //-----------------------------------------------------------------------------
@@ -339,6 +342,10 @@ static int mr_read_file_metadata(mr_ctx_t *ctx)
         return mr_set_error(ctx, -1, "Invalid camera metadata");
     }
 
+    if (metadataItem.size > MR_MAX_METADATA_SIZE) {
+        return mr_set_error(ctx, kMrErrorMetadata, "Camera metadata is too large");
+    }
+
     metadataJson = malloc(metadataItem.size);
     if (metadataJson == NULL) {
         return mr_set_error(ctx, kMrErrorRead, "Failed to allocate metadata buffer");
@@ -532,13 +539,19 @@ static int mr_read_audio_offset(mr_ctx_t *ctx)
         {
             mr_audio_index_t index = {};
 
-            fread(&index, sizeof(mr_audio_index_t), 1, ctx->fd);
+            if (fread(&index, sizeof(mr_audio_index_t), 1, ctx->fd) != 1 ||
+                index.numOffsets <= 0 || index.numOffsets > INT32_MAX) {
+                break;
+            }
 
             // Read all audio offsets
-            ctx->nb_audio_offsets = index.numOffsets;
-            ctx->audio_offsets    = calloc(index.numOffsets, sizeof(mr_buffer_offset_t));
+            ctx->audio_offsets = calloc(index.numOffsets, sizeof(mr_buffer_offset_t));
 
-            fread(ctx->audio_offsets, index.numOffsets * sizeof(mr_buffer_offset_t), 1, ctx->fd);
+            // With a damaged audio index the clip still opens, but without audio
+            if (ctx->audio_offsets != NULL &&
+                fread(ctx->audio_offsets, sizeof(mr_buffer_offset_t), index.numOffsets, ctx->fd) == (size_t)index.numOffsets) {
+                ctx->nb_audio_offsets = index.numOffsets;
+            }
 
             break;
         }
@@ -603,8 +616,16 @@ static int mr_read_index(mr_ctx_t *ctx)
         return mr_set_error(ctx, -1, "Corrupted file");
     }
 
+    if (index.numOffsets <= 0) {
+        return mr_set_error(ctx, -1, "Invalid number of frames");
+    }
+
     ctx->nb_offsets = index.numOffsets;
     ctx->offsets    = calloc(index.numOffsets, sizeof(mr_buffer_offset_t));
+
+    if (ctx->offsets == NULL) {
+        return mr_set_error(ctx, kMrErrorRead, "Failed to allocate index");
+    }
 
     ctx->index_data_offset = index.indexDataOffset;
 
@@ -666,7 +687,7 @@ int mr_decoder_open(mr_ctx_t *ctx, int fd, const char *filename)
 
     if (!ctx->fd)
     {
-        sprintf(ctx->error_message, "Failed to open file: %s", filename);
+        snprintf(ctx->error_message, sizeof(ctx->error_message), "Failed to open file: %s", filename);
         return -1;
     }
 
@@ -697,7 +718,7 @@ int mr_decoder_parse(mr_ctx_t *ctx)
 
         if (memcmp(file_hdr.ident, MCRAW_CONTAINER_ID, 7) != 0)
         {
-            mr_set_error(ctx, -1, "File header is missing, invalid file:  %s", ctx->fd);
+            mr_set_error(ctx, -1, "File header is missing, invalid file");
             break;
         }
 
@@ -713,7 +734,9 @@ int mr_decoder_parse(mr_ctx_t *ctx)
             break;
         }
 
-        if (read_first_frame(ctx) != 0) {
+        int res = read_first_frame(ctx);
+        if (res != 0) {
+            mr_set_error(ctx, res, "Failed to read the first frame");
             break;
         }
 
@@ -729,18 +752,22 @@ int mr_decoder_parse(mr_ctx_t *ctx)
 }
 
 //-----------------------------------------------------------------------------
+// Returns NULL and leaves the packet as it was if there is not enough memory
 static uint8_t* packet_resize(mr_packet_t *pkt, uint32_t size)
 {
     if (size > pkt->allocated)
     {
-        pkt->allocated = size + (size >> 2);
+        size_t allocated = (size_t)size + (size >> 2);
 
-        if (pkt->data != NULL) {
-            pkt->data = realloc(pkt->data, pkt->allocated);
+        // The sum can wrap where size_t has 32 bits
+        uint8_t *data = (allocated >= size) ? realloc(pkt->data, allocated) : NULL;
+
+        if (data == NULL) {
+            return NULL;
         }
-        else {
-            pkt->data = malloc(pkt->allocated);
-        }
+
+        pkt->data = data;
+        pkt->allocated = allocated;
     }
 
     pkt->size = size;
@@ -762,7 +789,9 @@ int mr_read_audio_packet(FILE *fd, int64_t offset, mr_packet_t *pkt)
         return kMrErrorRead;
     }
 
-    packet_resize(pkt, item.size);
+    if (packet_resize(pkt, item.size) == NULL) {
+        return kMrErrorRead;
+    }
 
     if (fread(pkt->data, pkt->size, 1, fd) != 1) {
         return kMrErrorRead;
@@ -797,7 +826,9 @@ int mr_read_video_frame(FILE *fd, int64_t offset, mr_packet_t *pkt)
         return kMrErrorRead;
     }
 
-    packet_resize(pkt, item.size);
+    if (packet_resize(pkt, item.size) == NULL) {
+        return kMrErrorRead;
+    }
 
     if (fread(pkt->data, pkt->size, 1, fd) != 1) {
         return kMrErrorRead;
@@ -819,7 +850,9 @@ int mr_read_frame_metadata(FILE *fd, mr_frame_data_t *frame_data)
     int res = 0;
     mr_packet_t pkt = {};
 
-    packet_resize(&pkt, item.size);
+    if (item.size > MR_MAX_METADATA_SIZE || packet_resize(&pkt, item.size) == NULL) {
+        return kMrErrorRead;
+    }
 
     if (fread(pkt.data, pkt.size, 1, fd) == 1)
     {

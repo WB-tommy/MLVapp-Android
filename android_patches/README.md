@@ -16,6 +16,13 @@ ownership, DNG descriptor export, Android build/header fixes, corrected Bayer
 GPU playback, MCRAW decoding, and the Android integration of the current Dual
 ISO strategy.
 
+The INFO block length check and the bounded error messages in `openMlvClip` and
+`openMcrawClip` (`mlv/video_mlv.c`) are not Android-specific. They fix buffer
+overflows and should be sent upstream to MLV-App. The same goes for the checks
+on file-controlled sizes in `mlv/mcraw/mcraw.c`, `mlv/audio_mlv.c` and
+`seek_to_next_known_block` (`mlv/video_mlv.c`), and for the WAV writers that now
+return an error.
+
 The former six-patch stack is retained under
 `archive/legacy_split_2026-07-13/` for history only. Do not apply it to the
 current upstream tree: patches 01 and 06 overlap changed upstream code, and a

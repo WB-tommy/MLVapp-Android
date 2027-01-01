@@ -80,3 +80,11 @@ dependencies {
     debugImplementation(libs.androidx.ui.test.manifest)
     implementation(kotlin("stdlib"))
 }
+
+// Parser and export tests that run on the build machine, needs bash and clang.
+val hostNativeTest = tasks.register<Exec>("hostNativeTest") {
+    group = "verification"
+    description = "Runs the native clip-open and export-write tests with AddressSanitizer."
+    commandLine("bash", "src/test/cpp/run_open_clip_test.sh")
+}
+tasks.named("check") { dependsOn(hostNativeTest) }

@@ -47,6 +47,7 @@ Create a feature branch, run the relevant checks, and open a pull request descri
 
 ```sh
 ./gradlew test
+./gradlew :app:hostNativeTest   # native clip-open and export-write tests, needs bash and clang
 ./gradlew connectedAndroidTest  # requires a connected device or emulator
 ```
 

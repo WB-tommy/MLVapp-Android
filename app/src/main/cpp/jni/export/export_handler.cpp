@@ -9,7 +9,6 @@
 #include <memory>
 #include <sstream>
 #include <string>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -463,9 +462,11 @@ int startExportCdng(mlvObject_t *video, const export_options_t &options,
       return -1;
     }
 
-    if (saveDngFrameFd(video, cinemaDng, frame, fd, nullptr) != 0) {
+    const int saveResult = saveDngFrameFd(video, cinemaDng, frame, fd, nullptr);
+    if (saveResult != 0) {
       freeDngObject(cinemaDng);
-      return -1; // Error
+      return saveResult == 1 ? EXPORT_ERROR_IO
+                             : EXPORT_ERROR_FRAME_PROCESSING_FAILED;
     }
 
     if (progress_callback) {
@@ -518,16 +519,15 @@ static std::string write_export_audio(mlvObject_t *video,
   uint32_t startFrame, endFrame;
   resolve_cut_range(options, getMlvFrames(video), startFrame, endFrame);
   const bool hasCutMarks = (startFrame > 0) || (endFrame < getMlvFrames(video));
-  if (hasCutMarks) {
-    // Convert back to 1-based for writeMlvAudioToWaveCut
-    writeMlvAudioToWaveCut(video, const_cast<char *>(wavPath.c_str()),
-                           startFrame + 1, endFrame);
-  } else {
-    writeMlvAudioToWave(video, const_cast<char *>(wavPath.c_str()));
-  }
-
-  struct stat audioStat = {};
-  if (stat(wavPath.c_str(), &audioStat) != 0 || audioStat.st_size <= 0) {
+  // Convert back to 1-based for writeMlvAudioToWaveCut
+  const int writeResult =
+      hasCutMarks
+          ? writeMlvAudioToWaveCut(video, const_cast<char *>(wavPath.c_str()),
+                                   startFrame + 1, endFrame)
+          : writeMlvAudioToWave(video, const_cast<char *>(wavPath.c_str()));
+  if (writeResult != 0) {
+    __android_log_print(ANDROID_LOG_ERROR, "ExportHandler",
+                        "Could not write the temporary audio file");
     unlink(wavPath.c_str());
     return {};
   }
@@ -610,7 +610,9 @@ int startExportJob(mlvObject_t *video, const export_options_t &options,
     if (audioPath.empty()) {
       __android_log_print(ANDROID_LOG_ERROR, "ExportHandler",
                           "Audio-only export failed: empty audio path");
-      return EXPORT_ERROR_GENERIC;
+      return options.include_audio && has_exportable_audio(video)
+                 ? EXPORT_ERROR_IO
+                 : EXPORT_ERROR_GENERIC;
     }
 
     if (progress_callback) {

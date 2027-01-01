@@ -160,19 +160,32 @@ static wave_header_t generateMlvAudioToWaveHeader(mlvObject_t * video, uint64_t 
     return wave_header;
 }
 
-/* Writes the MLV's audio in WAVE format to a given file path, between the frames cut_in & cut_out (1<=..<=getMlvFrames) */
-void writeMlvAudioToWaveCut(mlvObject_t * video, char * path, uint32_t cut_in, uint32_t cut_out)
+/* Writes header and audio data to a given file path, returns 0 only if everything reached the file */
+static int writeWaveFile(const char * path, const wave_header_t * wave_header, const uint8_t * data, uint64_t data_size)
 {
-    if (!doesMlvHaveAudio(video)) return;
-    if( cut_in < 1 || cut_out > getMlvFrames(video) ) return;
+    FILE * wave_file = fopen(path, "wb");
+    if( !wave_file ) return 1;
+
+    int ret = fwrite(wave_header, sizeof(wave_header_t), 1, wave_file) != 1
+              || fwrite(data, 1, data_size, wave_file) != data_size;
+    /* buffered data is written here, so a full disk may only show up now */
+    if( fclose(wave_file) != 0 ) ret = 1;
+    return ret;
+}
+
+/* Writes the MLV's audio in WAVE format to a given file path, between the frames cut_in & cut_out (1<=..<=getMlvFrames) */
+int writeMlvAudioToWaveCut(mlvObject_t * video, char * path, uint32_t cut_in, uint32_t cut_out)
+{
+    if (!doesMlvHaveAudio(video) || !video->audio_data) return 1;
+    if( cut_in < 1 || cut_out > getMlvFrames(video) ) return 1;
 
     int32_t frames = cut_out - ( cut_in - 1 );
-    if( frames <= 0 ) return;
+    if( frames <= 0 ) return 1;
 
     /* Calculate the sum of audio sample sizes for all audio channels */
     uint64_t audio_sample_size = getMlvAudioChannels(video) * (getMlvAudioBitsPerSample(video) / 8);
     /* Calculate the audio alignement block size in bytes */
-    uint16_t block_align = audio_sample_size * 1024;
+    uint64_t block_align = audio_sample_size * 1024;
     /* Calculate cut_in offset */
     uint64_t in_offset = (uint64_t)( (double)(getMlvSampleRate(video) * audio_sample_size * ( cut_in - 1 )) / (double)getMlvFramerateOrig(video) );
     /* Make sure in offset value is multiple of sum of all channel sample sizes */
@@ -181,37 +194,26 @@ void writeMlvAudioToWaveCut(mlvObject_t * video, char * path, uint32_t cut_in, u
     uint64_t cut_audio_size = (uint64_t)( (double)(getMlvSampleRate(video) * audio_sample_size * frames) / (double)getMlvFramerate(video) );
     /* Check if output_audio_size is multiple of 4096 bytes and add one more block */
     uint64_t cut_audio_size_aligned = cut_audio_size - (cut_audio_size % block_align) + block_align;
+    /* Audio can end before the cut does, or even before it starts */
+    if( in_offset_aligned > video->audio_size ) in_offset_aligned = video->audio_size;
     /* Wav audio data size */
-    uint64_t wave_data_size = MIN(cut_audio_size_aligned, video->audio_size);
+    uint64_t wave_data_size = MIN(cut_audio_size_aligned, video->audio_size - in_offset_aligned);
     /* Get wav header */
     wave_header_t wave_header = generateMlvAudioToWaveHeader(video, wave_data_size, cut_in - 1);
 
-    FILE * wave_file = fopen(path, "wb");
-    if( !wave_file ) return;
-    /* Write header */
-    fwrite(&wave_header, sizeof(wave_header_t), 1, wave_file);
     /* Write data, shift buffer by in_offset_aligned */
-    fwrite(video->audio_data + in_offset_aligned, wave_data_size, 1, wave_file);
-
-    fclose(wave_file);
+    return writeWaveFile(path, &wave_header, video->audio_data + in_offset_aligned, wave_data_size);
 }
 
 /* Writes the MLV's audio in WAVE format to a given file path */
-void writeMlvAudioToWave(mlvObject_t * video, char * path)
+int writeMlvAudioToWave(mlvObject_t * video, char * path)
 {
-    if (!doesMlvHaveAudio(video)) return;
+    if (!doesMlvHaveAudio(video) || !video->audio_data) return 1;
 
     /* Get wav header */
     wave_header_t wave_header = generateMlvAudioToWaveHeader(video, video->audio_size, 0);
 
-    FILE * wave_file = fopen(path, "wb");
-    if( !wave_file ) return;
-    /* Write header */
-    fwrite(&wave_header, sizeof(wave_header_t), 1, wave_file);
-    /* Write data */
-    fwrite(video->audio_data, video->audio_size, 1, wave_file);
-
-    fclose(wave_file);
+    return writeWaveFile(path, &wave_header, video->audio_data, video->audio_size);
 }
 
 void readMlvAudioData(mlvObject_t * video)
@@ -221,7 +223,8 @@ void readMlvAudioData(mlvObject_t * video)
     int fread_err = 1;
     uint64_t mlv_audio_buffer_offset = 0;
     uint64_t allocated_size = initMlvAudioSize(video);
-    uint8_t * mlv_audio_buffer = allocated_size ? malloc(allocated_size) : NULL;
+    /* All sizes here come from the file and may not fit into 32 bit size_t */
+    uint8_t * mlv_audio_buffer = (allocated_size && allocated_size <= SIZE_MAX) ? malloc(allocated_size) : NULL;
     uint64_t mlv_audio_size = allocated_size;
 
     if (mlv_audio_size && !mlv_audio_buffer)
@@ -246,12 +249,19 @@ void readMlvAudioData(mlvObject_t * video)
             file_set_pos(video->file[0], video->audio_index[i].block_offset, SEEK_SET);
 
             /* Read data header */
-            fread_err &= fread(&hdr_item, sizeof(mr_item_t), 1, video->file[0]);
+            if (fread(&hdr_item, sizeof(mr_item_t), 1, video->file[0]) != 1) hdr_item.size = 0;
 
             if (mlv_audio_size + hdr_item.size > allocated_size)
             {
-                allocated_size = mlv_audio_size + hdr_item.size + (video->audios - i) * hdr_item.size;
-                mlv_audio_buffer = realloc(mlv_audio_buffer, allocated_size);
+                allocated_size = mlv_audio_size + hdr_item.size + (uint64_t)(video->audios - i) * hdr_item.size;
+                uint8_t * resized = (allocated_size <= SIZE_MAX) ? realloc(mlv_audio_buffer, allocated_size) : NULL;
+                if (!resized)
+                {
+                    pthread_mutex_unlock(video->main_file_mutex + video->audio_index[i].chunk_num);
+                    free(mlv_audio_buffer);
+                    return;
+                }
+                mlv_audio_buffer = resized;
             }
 
             /* Read to location of audio */
@@ -304,8 +314,13 @@ void readMlvAudioData(mlvObject_t * video)
 
     /* Calculate the sum of audio sample sizes for all audio channels */
     uint64_t audio_sample_size = getMlvAudioChannels(video) * (getMlvAudioBitsPerSample(video) / 8);
+    if(!audio_sample_size)
+    {
+        free(mlv_audio_buffer);
+        return;
+    }
     /* Calculate the audio alignement block size in bytes */
-    uint16_t block_align = audio_sample_size * 1024;
+    uint64_t block_align = audio_sample_size * 1024;
 
     /* Get time difference of first video and audio frames and calculate the sync offset */
     uint64_t negative_offset = 0;
@@ -314,13 +329,16 @@ void readMlvAudioData(mlvObject_t * video)
     if(sync_offset >= 0) negative_offset = (uint64_t)sync_offset - ((uint64_t)sync_offset % audio_sample_size); // Make sure value is multiple of sum of all channel sample sizes
     else positive_offset = (uint64_t)(-sync_offset) - ((uint64_t)(-sync_offset) % audio_sample_size);
 
+    /* All of the audio is older than the first video frame, only silence is left */
+    if(negative_offset > mlv_audio_size) negative_offset = mlv_audio_size;
+
     /* Calculate synced audio size */
     uint64_t synced_audio_size = mlv_audio_size - negative_offset + positive_offset;
     /* Check if synced_audio_size is multiple of 'block_align' bytes and add one more block */
     uint64_t synced_audio_size_aligned = synced_audio_size - (synced_audio_size % block_align) + block_align;
 
     /* Allocate synced audio buffer */
-    video->audio_data = calloc( synced_audio_size_aligned, 1 );
+    video->audio_data = (synced_audio_size_aligned <= SIZE_MAX) ? calloc( synced_audio_size_aligned, 1 ) : NULL;
     if(!video->audio_data)
     {
 #ifndef STDOUT_SILENT
