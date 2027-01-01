@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
+import kotlin.math.ceil
 
 data class PlaybackContext(
     val clipHandle: Long,
@@ -29,6 +30,14 @@ data class PlaybackContext(
     val firstPlayableFrame: Int get() = effectiveStartFrame.coerceIn(0, lastPlayableFrame)
 }
 
+/** Frame to show [elapsedNs] after [anchorFrame] went on screen. */
+internal fun frameAtElapsed(anchorFrame: Int, elapsedNs: Long, fps: Float): Int =
+    anchorFrame + (elapsedNs * fps.toDouble() / 1e9).toInt()
+
+/** Time after the anchor at which [frame] is due. */
+internal fun frameDueNs(anchorFrame: Int, frame: Int, fps: Float): Long =
+    ceil((frame - anchorFrame) * 1e9 / fps).toLong()
+
 class PlaybackEngine(
     private val scope: CoroutineScope,
     private val frameUpdater: (Int) -> Unit,
@@ -38,9 +47,8 @@ class PlaybackEngine(
 ) {
     private val tag = "PlaybackEngine"
 
-    private val audioController = AudioPlaybackController(scope) {
-        handlePlaybackStop(cancelJob = true)
-    }
+    // Video is the clock: sound that ends early must not stop the picture
+    private val audioController = AudioPlaybackController(scope)
 
     private var context: PlaybackContext? = null
     private var dropFrameMode: Boolean = true
@@ -276,9 +284,12 @@ class PlaybackEngine(
     }
 
     private suspend fun runFpsFallbackLoop() {
-        val initCtx = context ?: return
-        val frameDurationMillis =
-            if (initCtx.fps > 0f) (1000 / initCtx.fps).toLong().coerceAtLeast(1L) else 42L
+        val fps = (context ?: return).fps.takeIf { it > 0f } ?: 24f
+        var anchorFrame = currentFrameProvider()
+        var anchorNs = System.nanoTime()
+        var lastFrame = anchorFrame
+        var underruns = -1 // -1: take a new baseline at the next check
+        var underrunCheckNs = anchorNs
         while (
             isPlaying &&
             dropFrameMode &&
@@ -286,33 +297,45 @@ class PlaybackEngine(
         ) {
             // Re-read live bounds each iteration
             val liveCtx = context ?: break
-            val firstPlayable = liveCtx.firstPlayableFrame
-            val lastPlayable = liveCtx.lastPlayableFrame
             val current = currentFrameProvider()
-            if (current >= lastPlayable) break
 
-            // If the current frame is below the cut range, snap forward
-            if (current < firstPlayable) {
-                frameUpdater(firstPlayable)
-                // Re-seek audio to match the snapped video position
-                if (initCtx.hasAudio) {
-                    val timestampUs = initCtx.frameTimestamps.getOrElse(firstPlayable) { 0L }
-                    audioController.seekToUs(timestampUs)
+            // A seek, or cut-in moving past the playhead, restarts the clock from there
+            if (current != lastFrame || current < liveCtx.firstPlayableFrame) {
+                anchorFrame = current.coerceAtLeast(liveCtx.firstPlayableFrame)
+                anchorNs = System.nanoTime()
+                lastFrame = anchorFrame
+                if (anchorFrame != current) {
+                    frameUpdater(anchorFrame)
+                    // Re-seek audio to match the snapped video position
+                    seekInternal(anchorFrame)
                 }
-                continue
             }
+            if (lastFrame >= liveCtx.lastPlayableFrame) break
 
-            val loopStartNs = System.nanoTime()
-            val nextFrame =
-                (current + 1).coerceIn(firstPlayable, lastPlayable)
-            frameUpdater(nextFrame)
-            // No syncPosition() here — audio streams continuously from the seekToUs() position.
-            if (nextFrame >= lastPlayable) {
-                break
+            // The frame comes from the elapsed time, so late wake-ups drop frames instead of adding delay
+            val frame = frameAtElapsed(anchorFrame, System.nanoTime() - anchorNs, fps)
+                .coerceAtMost(liveCtx.lastPlayableFrame)
+            if (frame != lastFrame) {
+                frameUpdater(frame)
+                lastFrame = frame
+
+                // Put late sound back on the picture. At most once a second, and the check
+                // after a re-seek only re-reads the count, so restarting cannot retrigger it.
+                if (liveCtx.hasAudio && System.nanoTime() - underrunCheckNs >= 1_000_000_000L) {
+                    underrunCheckNs = System.nanoTime()
+                    val count = audioController.underrunCount
+                    underruns = if (underruns >= 0 && count > underruns) {
+                        seekInternal(frame)
+                        -1
+                    } else {
+                        count
+                    }
+                }
             }
-            val elapsedMillis = (System.nanoTime() - loopStartNs) / 1_000_000
-            val sleepMillis = (frameDurationMillis - elapsedMillis).coerceAtLeast(0L)
-            delay(sleepMillis)
+            // No syncPosition() here — audio streams continuously from the seekToUs() position.
+            if (frame >= liveCtx.lastPlayableFrame) break
+            val waitNs = anchorNs + frameDueNs(anchorFrame, frame + 1, fps) - System.nanoTime()
+            delay((waitNs / 1_000_000 + 1).coerceAtLeast(1L))
         }
         handlePlaybackStop()
     }
@@ -330,14 +353,11 @@ class PlaybackEngine(
         playbackJob = null
     }
 
-    private fun handlePlaybackStop(cancelJob: Boolean = false) {
+    private fun handlePlaybackStop() {
         val wasPlaying = isPlaying
         isPlaying = false
-        if (cancelJob) {
-            stopPlaybackJob()
-        }
         audioController.pause()
-        if (wasPlaying || cancelJob) {
+        if (wasPlaying) {
             onPlaybackStopped()
         }
     }
